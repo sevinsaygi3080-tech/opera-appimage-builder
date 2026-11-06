@@ -1,0 +1,167 @@
+#!/bin/sh
+set -eu
+
+APP=opera
+SCRIPT_ROOT=$(CDPATH= cd "$(dirname "$0")" && pwd)
+WORK_DIR="${WORK_DIR:-$SCRIPT_ROOT/tmp}"
+APPIMAGE_OWNER="${GITHUB_REPOSITORY_OWNER:-ivan-hc}"
+
+_die() {
+    printf '%s\n' "opera-builder: $*" >&2
+    exit 1
+}
+
+require_cmd() {
+    command -v "$1" >/dev/null 2>&1 || _die "Required command not found: $1"
+}
+
+for cmd in curl grep sed sort tail head find dpkg-deb ar; do
+    require_cmd "$cmd"
+done
+
+mkdir -p "$WORK_DIR"
+cd "$WORK_DIR"
+
+if [ ! -s ./appimagetool ]; then
+    curl -fL --retry 3 -o ./appimagetool \
+        https://github.com/pkgforge-dev/appimagetool/releases/latest/download/appimagetool-x86_64-linux \
+        || _die "Could not download appimagetool"
+    chmod a+x ./appimagetool
+fi
+
+if [ ! -s ./libwidevinecdm.so ]; then
+    chrome_deb="$WORK_DIR/google-chrome-stable_current_amd64.deb"
+    extract_dir="$WORK_DIR/chrome-extract"
+
+    rm -rf "$extract_dir"
+    mkdir -p "$extract_dir"
+
+    curl -fL --retry 3 -o "$chrome_deb" \
+        https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb \
+        || _die "Could not download Chrome package for Widevine"
+
+    dpkg-deb -x "$chrome_deb" "$extract_dir" || _die "Could not extract Chrome package"
+
+    widevine="$extract_dir/opt/google/chrome/WidevineCdm/_platform_specific/linux_x64/libwidevinecdm.so"
+    [ -s "$widevine" ] || _die "Widevine library not found in Chrome package"
+
+    cp "$widevine" ./libwidevinecdm.so || _die "Could not copy Widevine library"
+fi
+
+if [ ! -s ./libffmpeg.so ]; then
+    LIBFFMPEG_URL="${LIBFFMPEG_URL:-}"
+
+    if [ -z "$LIBFFMPEG_URL" ]; then
+        srcinfo=$(curl -fsSL https://raw.githubusercontent.com/archlinux/aur/refs/heads/opera/.SRCINFO) \
+            || _die "Could not fetch Opera AUR metadata"
+
+        LIBFFMPEG_URL=$(printf '%s\n' "$srcinfo" \
+            | grep -Eo 'https?://[^[:space:]]+libffmpeg\.so[^[:space:]]*' \
+            | head -n 1 || true)
+    fi
+
+    [ -n "$LIBFFMPEG_URL" ] || _die "Could not find libffmpeg.so URL. Set LIBFFMPEG_URL manually."
+
+    curl -fL --retry 3 -o ./libffmpeg.so "$LIBFFMPEG_URL" \
+        || _die "Could not download libffmpeg.so"
+
+    [ -s ./libffmpeg.so ] || _die "Downloaded libffmpeg.so is empty"
+fi
+
+_build_channel() {
+    channel=$1
+    base_url="https://deb.opera.com/opera-${channel}/pool/non-free/o/opera-${channel}/"
+
+    printf 'Building Opera %s...\n' "$channel"
+
+    page=$(curl -fsSL "$base_url" 2>/dev/null) || _die "Could not read Opera $channel package index"
+
+    package_name=$(printf '%s\n' "$page" \
+        | grep -oE "opera-${channel}_[^\"'<> ]+_amd64\\.deb" \
+        | sort -V \
+        | tail -n 1 || true)
+
+    [ -n "$package_name" ] || _die "No amd64 .deb package found for Opera $channel"
+
+    pkg_path="$WORK_DIR/${channel}.deb"
+    curl -fL --retry 3 -o "$pkg_path" "${base_url}/${package_name}" \
+        || _die "Could not download Opera $channel package"
+
+    version=$(dpkg-deb -f "$pkg_path" Version) || _die "Could not read package version for $channel"
+    [ -n "$version" ] || _die "Version is empty for Opera $channel"
+
+    extract_dir="$WORK_DIR/${channel}-extract"
+    appdir="$WORK_DIR/${channel}.AppDir"
+    rm -rf "$extract_dir" "$appdir"
+    mkdir -p "$extract_dir" "$appdir"
+
+    dpkg-deb -x "$pkg_path" "$extract_dir" || _die "Could not extract Opera $channel package"
+
+    for src in "$extract_dir"/usr/lib/x86_64-linux-gnu/oper* "$extract_dir"/usr/lib/x86_64-linux-gnu/opera*; do
+        [ -e "$src" ] || continue
+        cp -a "$src" "$appdir/" || _die "Could not copy Opera runtime files from $src"
+    done
+
+    desktop_file=$(find "$extract_dir/usr/share/applications" -maxdepth 1 -type f -name '*.desktop' 2>/dev/null | head -n 1 || true)
+    [ -n "$desktop_file" ] || _die "No .desktop file found for Opera $channel"
+    cp "$desktop_file" "$appdir/" || _die "Could not copy desktop file"
+
+    sed -i -e '/TargetEnvironment/d' "$appdir"/*.desktop
+
+    icon_file=""
+    for candidate in \
+        "$extract_dir"/usr/share/icons/hicolor/*/apps/*.png \
+        "$extract_dir"/usr/share/pixmaps/*.png \
+        "$extract_dir"/usr/share/pixmaps/*/*.png
+    do
+        [ -e "$candidate" ] || continue
+        icon_file="$candidate"
+        break
+    done
+
+    [ -n "$icon_file" ] || _die "No PNG icon found for Opera $channel"
+    cp "$icon_file" "$appdir/.DirIcon" || _die "Could not copy .DirIcon"
+
+    cp "$WORK_DIR/libwidevinecdm.so" "$appdir/" || _die "Could not add Widevine to Opera $channel"
+    if [ -f "$appdir/libffmpeg.so" ]; then
+        mv "$appdir/libffmpeg.so" "$appdir/libffmpeg.so.old" || _die "Could not back up old libffmpeg.so"
+    fi
+    cp "$WORK_DIR/libffmpeg.so" "$appdir/libffmpeg.so" || _die "Could not add FFmpeg to Opera $channel"
+
+    binary="$APP"
+    if [ "$channel" != "stable" ]; then
+        binary="${APP}-${channel}"
+    fi
+
+    [ -x "$appdir/$binary" ] || _die "Expected Opera binary not found: $binary"
+
+    cat > "$appdir/AppRun" <<EOF
+#!/bin/sh
+HERE="\$(dirname "\$(readlink -f "\$0")")"
+export UNION_PRELOAD="\$HERE"
+exec "\$HERE/$binary" "\$@"
+EOF
+    chmod a+x "$appdir/AppRun"
+
+    appimage_name="Opera-Web-Browser-${channel}-${version}-x86_64.AppImage"
+
+    APPIMAGE_ARCH=x86_64 VERSION="$version" "$WORK_DIR/appimagetool" \
+        -u "gh-releases-zsync|$APPIMAGE_OWNER|Opera-appimage|continuous|*-${channel}-*x86_64.AppImage.zsync" \
+        -n "$appimage_name" \
+        "$appdir" \
+        || _die "appimagetool failed for Opera $channel"
+
+    output_path="$WORK_DIR/$appimage_name"
+    [ -s "$output_path" ] || _die "AppImage was not created for Opera $channel"
+
+    mv "$output_path" "$SCRIPT_ROOT/" || _die "Could not move AppImage to repo root"
+    if [ -f "${output_path}.zsync" ]; then
+        mv "${output_path}.zsync" "$SCRIPT_ROOT/" || _die "Could not move AppImage zsync metadata"
+    fi
+}
+
+_build_channel stable
+_build_channel beta
+_build_channel developer
+
+printf 'All Opera AppImages built successfully in %s\n' "$SCRIPT_ROOT"
