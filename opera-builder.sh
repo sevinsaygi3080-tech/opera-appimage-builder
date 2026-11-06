@@ -1,5 +1,5 @@
-#!/bin/sh
-set -eu
+#!/usr/bin/env bash
+set -Eeuo pipefail
 
 APP=opera
 SCRIPT_ROOT=$(CDPATH= cd "$(dirname "$0")" && pwd)
@@ -19,11 +19,13 @@ for cmd in curl grep sed sort tail head find dpkg-deb ar; do
     require_cmd "$cmd"
 done
 
+shopt -s nullglob
 mkdir -p "$WORK_DIR"
 cd "$WORK_DIR"
 
 if [ ! -s ./appimagetool ]; then
-    curl -fL --retry 3 -o ./appimagetool \
+    curl -fL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 300 \
+        -o ./appimagetool \
         https://github.com/pkgforge-dev/appimagetool/releases/latest/download/appimagetool-x86_64-linux \
         || _die "Could not download appimagetool"
     chmod a+x ./appimagetool
@@ -36,7 +38,8 @@ if [ ! -s ./libwidevinecdm.so ]; then
     rm -rf "$extract_dir"
     mkdir -p "$extract_dir"
 
-    curl -fL --retry 3 -o "$chrome_deb" \
+    curl -fL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 300 \
+        -o "$chrome_deb" \
         https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb \
         || _die "Could not download Chrome package for Widevine"
 
@@ -52,7 +55,8 @@ if [ ! -s ./libffmpeg.so ]; then
     LIBFFMPEG_URL="${LIBFFMPEG_URL:-}"
 
     if [ -z "$LIBFFMPEG_URL" ]; then
-        srcinfo=$(curl -fsSL https://raw.githubusercontent.com/archlinux/aur/refs/heads/opera/.SRCINFO) \
+        srcinfo=$(curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 300 \
+            https://raw.githubusercontent.com/archlinux/aur/refs/heads/opera/.SRCINFO) \
             || _die "Could not fetch Opera AUR metadata"
 
         LIBFFMPEG_URL=$(printf '%s\n' "$srcinfo" \
@@ -62,7 +66,8 @@ if [ ! -s ./libffmpeg.so ]; then
 
     [ -n "$LIBFFMPEG_URL" ] || _die "Could not find libffmpeg.so URL. Set LIBFFMPEG_URL manually."
 
-    curl -fL --retry 3 -o ./libffmpeg.so "$LIBFFMPEG_URL" \
+    curl -fL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 300 \
+        -o ./libffmpeg.so "$LIBFFMPEG_URL" \
         || _die "Could not download libffmpeg.so"
 
     [ -s ./libffmpeg.so ] || _die "Downloaded libffmpeg.so is empty"
@@ -74,7 +79,8 @@ _build_channel() {
 
     printf 'Building Opera %s...\n' "$channel"
 
-    page=$(curl -fsSL "$base_url" 2>/dev/null) || _die "Could not read Opera $channel package index"
+    page=$(curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 300 "$base_url" 2>/dev/null) \
+        || _die "Could not read Opera $channel package index"
 
     package_name=$(printf '%s\n' "$page" \
         | grep -oE "opera-${channel}_[^\"'<> ]+_amd64\\.deb" \
@@ -84,7 +90,8 @@ _build_channel() {
     [ -n "$package_name" ] || _die "No amd64 .deb package found for Opera $channel"
 
     pkg_path="$WORK_DIR/${channel}.deb"
-    curl -fL --retry 3 -o "$pkg_path" "${base_url}/${package_name}" \
+    curl -fL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 300 \
+        -o "$pkg_path" "${base_url}/${package_name}" \
         || _die "Could not download Opera $channel package"
 
     version=$(dpkg-deb -f "$pkg_path" Version) || _die "Could not read package version for $channel"
@@ -97,9 +104,6 @@ _build_channel() {
 
     dpkg-deb -x "$pkg_path" "$extract_dir" || _die "Could not extract Opera $channel package"
 
-    # Copy the contents of the package's Opera directory into the AppDir root.
-    # Copying the directory itself would leave the browser executable one level
-    # too deep, causing AppRun to fail to locate it.
     found_runtime=0
     for runtime_dir in "$extract_dir"/usr/lib/x86_64-linux-gnu/oper*; do
         [ -d "$runtime_dir" ] || continue
@@ -111,11 +115,18 @@ _build_channel() {
     done
     [ "$found_runtime" -eq 1 ] || _die "Opera runtime directory was not found in $package_name"
 
-    desktop_file=$(find "$extract_dir/usr/share/applications" -maxdepth 1 -type f -name '*.desktop' 2>/dev/null | head -n 1 || true)
-    [ -n "$desktop_file" ] || _die "No .desktop file found for Opera $channel"
+    desktop_files=("$appdir"/*.desktop)
+    if [ "${#desktop_files[@]}" -eq 0 ]; then
+        desktop_file=$(find "$extract_dir/usr/share/applications" -maxdepth 1 -type f -name '*.desktop' 2>/dev/null | head -n 1 || true)
+    else
+        desktop_file="${desktop_files[0]}"
+    fi
+    [ -n "${desktop_file:-}" ] || _die "No .desktop file found for Opera $channel"
     cp "$desktop_file" "$appdir/" || _die "Could not copy desktop file"
 
-    sed -i -e '/TargetEnvironment/d' "$appdir"/*.desktop
+    if [ -n "${desktop_file##*/}" ]; then
+        sed -i -e '/TargetEnvironment/d' "$appdir"/*.desktop
+    fi
 
     icon_file=""
     for candidate in \
@@ -137,8 +148,6 @@ _build_channel() {
     fi
     cp "$WORK_DIR/libffmpeg.so" "$appdir/libffmpeg.so" || _die "Could not add FFmpeg to Opera $channel"
 
-    # Opera package executable names vary by channel/repository revision.
-    # Prefer the expected channel name, then accept the stable binary name.
     binary="$APP"
     if [ "$channel" != stable ]; then
         binary="${APP}-${channel}"
