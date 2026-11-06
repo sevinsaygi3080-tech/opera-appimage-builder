@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+umask 022
 
 APP=opera
 SCRIPT_ROOT=$(CDPATH= cd "$(dirname "$0")" && pwd)
@@ -15,7 +16,7 @@ require_cmd() {
     command -v "$1" >/dev/null 2>&1 || _die "Required command not found: $1"
 }
 
-for cmd in curl grep sed sort tail head find dpkg-deb dirname readlink; do
+for cmd in curl grep sed sort tail head find dpkg-deb basename readlink; do
     require_cmd "$cmd"
 done
 
@@ -115,21 +116,28 @@ _build_channel() {
     done
     [ "$found_runtime" -eq 1 ] || _die "Opera runtime directory was not found in $package_name"
 
-    desktop_files=("$appdir"/*.desktop)
-    if [ "${#desktop_files[@]}" -eq 0 ]; then
-        desktop_file=$(find "$extract_dir/usr/share/applications" -maxdepth 1 -type f -name '*.desktop' 2>/dev/null | sort | head -n 1 || true)
-    else
-        desktop_file="${desktop_files[0]}"
+    desktop_candidates=()
+    if [ -d "$extract_dir/usr/share/applications" ]; then
+        while IFS= read -r candidate; do
+            desktop_candidates+=("$candidate")
+        done < <(find "$extract_dir/usr/share/applications" -maxdepth 1 -type f -name '*.desktop' 2>/dev/null | sort)
     fi
-    [ -n "${desktop_file:-}" ] || _die "No .desktop file found for Opera $channel"
 
-    desktop_dest="$appdir/${desktop_file##*/}"
-    if [ "$desktop_file" != "$desktop_dest" ]; then
-        cp "$desktop_file" "$desktop_dest" || _die "Could not copy desktop file"
+    if [ "${#desktop_candidates[@]}" -eq 0 ]; then
+        desktop_candidates=("$appdir"/*.desktop)
     fi
-    desktop_files=("$appdir"/*.desktop)
-    for desktop_file in "${desktop_files[@]}"; do
-        sed -i -e '/TargetEnvironment/d' "$desktop_file"
+
+    if [ "${#desktop_candidates[@]}" -eq 0 ]; then
+        _die "No .desktop file found for Opera $channel"
+    fi
+
+    desktop_file="${desktop_candidates[0]}"
+    desktop_name=$(basename "$desktop_file")
+    cp "$desktop_file" "$appdir/$desktop_name" || _die "Could not copy desktop file"
+
+    for candidate in "$appdir"/*.desktop; do
+        [ -e "$candidate" ] || continue
+        sed -i '/TargetEnvironment/d' "$candidate"
     done
 
     icon_file=""
@@ -196,4 +204,3 @@ _build_channel beta
 _build_channel developer
 
 printf 'All Opera AppImages built successfully in %s\n' "$SCRIPT_ROOT"
-
