@@ -152,7 +152,10 @@ _build_channel() {
 
     desktop_file="${desktop_candidates[0]}"
     desktop_name=$(basename "$desktop_file")
-    cp "$desktop_file" "$appdir/$desktop_name" || _die "Could not copy desktop file"
+    desktop_dest="$appdir/$desktop_name"
+    if [ "$desktop_file" != "$desktop_dest" ]; then
+        cp "$desktop_file" "$desktop_dest" || _die "Could not copy desktop file"
+    fi
 
     for candidate in "$appdir"/*.desktop; do
         [ -e "$candidate" ] || continue
