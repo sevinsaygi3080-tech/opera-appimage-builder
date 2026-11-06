@@ -24,25 +24,33 @@ shopt -s nullglob
 mkdir -p "$WORK_DIR"
 cd "$WORK_DIR"
 
-if [ ! -s ./appimagetool ]; then
+if [ ! -s ./appimagetool ] || [ ! -x ./appimagetool ]; then
+    tool_tmp="$WORK_DIR/appimagetool.part"
+    rm -f "$tool_tmp"
     curl -fL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 300 \
-        -o ./appimagetool \
+        -o "$tool_tmp" \
         https://github.com/pkgforge-dev/appimagetool/releases/latest/download/appimagetool-x86_64-linux \
         || _die "Could not download appimagetool"
-    chmod a+x ./appimagetool
+    [ -s "$tool_tmp" ] || _die "Downloaded appimagetool is empty"
+    chmod a+x "$tool_tmp"
+    mv "$tool_tmp" ./appimagetool || _die "Could not install appimagetool"
 fi
 
 if [ ! -s ./libwidevinecdm.so ]; then
     chrome_deb="$WORK_DIR/google-chrome-stable_current_amd64.deb"
+    chrome_tmp="$chrome_deb.part"
     extract_dir="$WORK_DIR/chrome-extract"
 
     rm -rf "$extract_dir"
+    rm -f "$chrome_tmp"
     mkdir -p "$extract_dir"
 
     curl -fL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 300 \
-        -o "$chrome_deb" \
+        -o "$chrome_tmp" \
         https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb \
         || _die "Could not download Chrome package for Widevine"
+    dpkg-deb -f "$chrome_tmp" Package >/dev/null || _die "Downloaded Chrome package is invalid"
+    mv "$chrome_tmp" "$chrome_deb" || _die "Could not store Chrome package"
 
     dpkg-deb -x "$chrome_deb" "$extract_dir" || _die "Could not extract Chrome package"
 
@@ -67,11 +75,14 @@ if [ ! -s ./libffmpeg.so ]; then
 
     [ -n "$LIBFFMPEG_URL" ] || _die "Could not find libffmpeg.so URL. Set LIBFFMPEG_URL manually."
 
+    ffmpeg_tmp="$WORK_DIR/libffmpeg.so.part"
+    rm -f "$ffmpeg_tmp"
     curl -fL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 300 \
-        -o ./libffmpeg.so "$LIBFFMPEG_URL" \
+        -o "$ffmpeg_tmp" "$LIBFFMPEG_URL" \
         || _die "Could not download libffmpeg.so"
 
-    [ -s ./libffmpeg.so ] || _die "Downloaded libffmpeg.so is empty"
+    [ -s "$ffmpeg_tmp" ] || _die "Downloaded libffmpeg.so is empty"
+    mv "$ffmpeg_tmp" ./libffmpeg.so || _die "Could not store libffmpeg.so"
 fi
 
 _build_channel() {
@@ -84,19 +95,27 @@ _build_channel() {
         || _die "Could not read Opera $channel package index"
 
     package_name=$(printf '%s\n' "$page" \
-        | grep -oE "opera-${channel}_[^\"'<> ]+_amd64\\.deb" \
-        | sort -V \
+        | grep -Eo 'href="[^"]+\.deb"' \
+        | sed -E 's/^href="(.*)"$/\1/' \
+        | while IFS= read -r link; do basename "$link"; done \
+        | grep -E "^opera-${channel}_[^/]+_amd64\.deb$" \
+        | sort -Vu \
         | tail -n 1 || true)
 
     [ -n "$package_name" ] || _die "No amd64 .deb package found for Opera $channel"
 
     pkg_path="$WORK_DIR/${channel}.deb"
+    pkg_tmp="$pkg_path.part"
+    rm -f "$pkg_tmp"
     curl -fL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 300 \
-        -o "$pkg_path" "${base_url}/${package_name}" \
+        -o "$pkg_tmp" "${base_url}/${package_name}" \
         || _die "Could not download Opera $channel package"
 
-    version=$(dpkg-deb -f "$pkg_path" Version) || _die "Could not read package version for $channel"
+    version=$(dpkg-deb -f "$pkg_tmp" Version) || _die "Downloaded package is invalid for $channel"
+    architecture=$(dpkg-deb -f "$pkg_tmp" Architecture) || _die "Could not read package architecture for $channel"
+    [ "$architecture" = amd64 ] || _die "Unexpected package architecture for Opera $channel: $architecture"
     [ -n "$version" ] || _die "Version is empty for Opera $channel"
+    mv "$pkg_tmp" "$pkg_path" || _die "Could not store Opera $channel package"
 
     extract_dir="$WORK_DIR/${channel}-extract"
     appdir="$WORK_DIR/${channel}.AppDir"
