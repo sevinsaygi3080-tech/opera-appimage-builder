@@ -97,10 +97,19 @@ _build_channel() {
 
     dpkg-deb -x "$pkg_path" "$extract_dir" || _die "Could not extract Opera $channel package"
 
-    for src in "$extract_dir"/usr/lib/x86_64-linux-gnu/oper* "$extract_dir"/usr/lib/x86_64-linux-gnu/opera*; do
-        [ -e "$src" ] || continue
-        cp -a "$src" "$appdir/" || _die "Could not copy Opera runtime files from $src"
+    # Copy the contents of the package's Opera directory into the AppDir root.
+    # Copying the directory itself would leave the browser executable one level
+    # too deep, causing AppRun to fail to locate it.
+    found_runtime=0
+    for runtime_dir in "$extract_dir"/usr/lib/x86_64-linux-gnu/oper*; do
+        [ -d "$runtime_dir" ] || continue
+        for item in "$runtime_dir"/* "$runtime_dir"/.[!.]*; do
+            [ -e "$item" ] || continue
+            cp -a "$item" "$appdir/" || _die "Could not copy Opera runtime file: $item"
+            found_runtime=1
+        done
     done
+    [ "$found_runtime" -eq 1 ] || _die "Opera runtime directory was not found in $package_name"
 
     desktop_file=$(find "$extract_dir/usr/share/applications" -maxdepth 1 -type f -name '*.desktop' 2>/dev/null | head -n 1 || true)
     [ -n "$desktop_file" ] || _die "No .desktop file found for Opera $channel"
@@ -128,12 +137,21 @@ _build_channel() {
     fi
     cp "$WORK_DIR/libffmpeg.so" "$appdir/libffmpeg.so" || _die "Could not add FFmpeg to Opera $channel"
 
+    # Opera package executable names vary by channel/repository revision.
+    # Prefer the expected channel name, then accept the stable binary name.
     binary="$APP"
-    if [ "$channel" != "stable" ]; then
+    if [ "$channel" != stable ]; then
         binary="${APP}-${channel}"
     fi
-
-    [ -x "$appdir/$binary" ] || _die "Expected Opera binary not found: $binary"
+    if [ ! -x "$appdir/$binary" ]; then
+        for candidate in opera opera-stable opera-beta opera-developer; do
+            if [ -x "$appdir/$candidate" ]; then
+                binary=$candidate
+                break
+            fi
+        done
+    fi
+    [ -x "$appdir/$binary" ] || _die "Opera executable not found at AppDir root (channel: $channel)"
 
     cat > "$appdir/AppRun" <<EOF
 #!/bin/sh
