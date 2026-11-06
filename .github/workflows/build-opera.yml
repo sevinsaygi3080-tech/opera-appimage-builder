@@ -1,0 +1,59 @@
+name: Build Opera AppImages
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 */6 * * *'
+  push:
+    branches:
+      - main
+
+jobs:
+  build-opera:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install required system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ca-certificates \
+            curl \
+            dpkg-dev \
+            wget \
+            file \
+            binutils
+
+      - name: Build Opera AppImages
+        env:
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+        run: |
+          chmod +x ./opera-builder.sh
+          ./opera-builder.sh
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: opera-appimages
+          path: |
+            ./*.AppImage
+            ./*.AppImage.zsync
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish GitHub Release (manual only)
+        if: github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: opera-${{ github.run_number }}
+          files: |
+            ./*.AppImage
+            ./*.AppImage.zsync
+          generate_release_notes: true
+          fail_on_unmatched_files: true
