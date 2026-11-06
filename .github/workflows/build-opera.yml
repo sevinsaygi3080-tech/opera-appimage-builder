@@ -47,8 +47,8 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Publish GitHub Release (manual only)
-        if: github.event_name == 'workflow_dispatch'
+      - name: Publish GitHub Release after a successful build
+        if: success()
         uses: softprops/action-gh-release@v2
         with:
           tag_name: opera-${{ github.run_number }}
