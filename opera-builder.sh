@@ -15,7 +15,7 @@ require_cmd() {
     command -v "$1" >/dev/null 2>&1 || _die "Required command not found: $1"
 }
 
-for cmd in curl grep sed sort tail head find dpkg-deb ar; do
+for cmd in curl grep sed sort tail head find dpkg-deb dirname readlink; do
     require_cmd "$cmd"
 done
 
@@ -117,16 +117,20 @@ _build_channel() {
 
     desktop_files=("$appdir"/*.desktop)
     if [ "${#desktop_files[@]}" -eq 0 ]; then
-        desktop_file=$(find "$extract_dir/usr/share/applications" -maxdepth 1 -type f -name '*.desktop' 2>/dev/null | head -n 1 || true)
+        desktop_file=$(find "$extract_dir/usr/share/applications" -maxdepth 1 -type f -name '*.desktop' 2>/dev/null | sort | head -n 1 || true)
     else
         desktop_file="${desktop_files[0]}"
     fi
     [ -n "${desktop_file:-}" ] || _die "No .desktop file found for Opera $channel"
-    cp "$desktop_file" "$appdir/" || _die "Could not copy desktop file"
 
-    if [ -n "${desktop_file##*/}" ]; then
-        sed -i -e '/TargetEnvironment/d' "$appdir"/*.desktop
+    desktop_dest="$appdir/${desktop_file##*/}"
+    if [ "$desktop_file" != "$desktop_dest" ]; then
+        cp "$desktop_file" "$desktop_dest" || _die "Could not copy desktop file"
     fi
+    desktop_files=("$appdir"/*.desktop)
+    for desktop_file in "${desktop_files[@]}"; do
+        sed -i -e '/TargetEnvironment/d' "$desktop_file"
+    done
 
     icon_file=""
     for candidate in \
@@ -192,3 +196,4 @@ _build_channel beta
 _build_channel developer
 
 printf 'All Opera AppImages built successfully in %s\n' "$SCRIPT_ROOT"
+
