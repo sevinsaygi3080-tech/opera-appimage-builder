@@ -64,14 +64,17 @@ if [ ! -s ./libffmpeg.so ]; then
     LIBFFMPEG_URL="${LIBFFMPEG_URL:-}"
 
     if [ -z "$LIBFFMPEG_URL" ]; then
-        srcinfo=$(curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 300 \
-            https://raw.githubusercontent.com/archlinux/aur/refs/heads/opera/.SRCINFO) \
-            || _die "Could not fetch Opera AUR metadata"
-
-        LIBFFMPEG_URL=$(printf '%s\n' "$srcinfo" \
-            | grep -Eo 'https?://[^[:space:]]+libffmpeg\.so[^[:space:]]*' \
-            | sed -E 's/[?#].*$//; s/["'"'"')>].*$//' \
-            | head -n 1 || true)
+        for aurl in \
+            "https://aur.archlinux.org/cgit/aur.git/plain/.SRCINFO?h=opera" \
+            "https://aur.archlinux.org/cgit/aur.git/plain/.SRCINFO?h=opera-beta" \
+            "https://aur.archlinux.org/cgit/aur.git/plain/.SRCINFO?h=opera-developer"; do
+            srcinfo=$(curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 300 "$aurl" 2>/dev/null) || continue
+            LIBFFMPEG_URL=$(printf '%s\n' "$srcinfo" \
+                | grep -Eo 'https?://[^[:space:]]+libffmpeg\.so[^[:space:]]*' \
+                | sed -E 's/[?#].*$//; s/["'"'')>].*$//' \
+                | head -n 1 || true)
+            [ -n "$LIBFFMPEG_URL" ] && break
+        done
     fi
 
     [ -n "$LIBFFMPEG_URL" ] || _die "Could not find libffmpeg.so URL. Set LIBFFMPEG_URL manually."
