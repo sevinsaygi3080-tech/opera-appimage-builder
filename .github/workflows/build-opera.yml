@@ -14,6 +14,7 @@ jobs:
     timeout-minutes: 180
     permissions:
       contents: write
+      actions: write
 
     steps:
       - name: Checkout repository
@@ -47,6 +48,52 @@ jobs:
             ./*.AppImage.zsync
           if-no-files-found: error
           retention-days: 14
+
+      - name: Keep only latest artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, sys
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+
+          try:
+              data = subprocess.check_output(
+                  ["gh", "api", "--paginate", f"repos/{repo}/actions/artifacts?per_page=100"],
+                  text=True
+              )
+          except subprocess.CalledProcessError as e:
+              print("Failed to list artifacts:", e)
+              sys.exit(1)
+
+          try:
+              artifacts = json.loads(data).get("artifacts", [])
+          except json.JSONDecodeError:
+              print("Failed to parse artifact list JSON")
+              sys.exit(1)
+
+          matching = [a for a in artifacts if a.get("name") == "opera-appimages"]
+          if not matching:
+              print("No opera-appimages artifacts found.")
+              sys.exit(0)
+
+          matching.sort(key=lambda a: a["created_at"])
+          keep = matching[-1]
+          keep_id = keep["id"]
+
+          for artifact in matching:
+              if artifact["id"] == keep_id:
+                  continue
+              print(f"Deleting old artifact: {artifact['id']} ({artifact['name']})")
+              subprocess.run(
+                  ["gh", "api", "--method", "DELETE", f"repos/{repo}/actions/artifacts/{artifact['id']}"],
+                  check=True
+              )
+
+          print(f"Kept latest artifact: {keep_id}")
+          PY
 
       - name: Publish GitHub Release after a successful scheduled or manual build
         if: success() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
