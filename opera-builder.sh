@@ -70,6 +70,7 @@ if [ ! -s ./libffmpeg.so ]; then
 
         LIBFFMPEG_URL=$(printf '%s\n' "$srcinfo" \
             | grep -Eo 'https?://[^[:space:]]+libffmpeg\.so[^[:space:]]*' \
+            | sed -E 's/[?#].*$//; s/["'"'"')>].*$//' \
             | head -n 1 || true)
     fi
 
@@ -97,7 +98,11 @@ _build_channel() {
     package_name=$(printf '%s\n' "$page" \
         | grep -Eo 'href="[^"]+\.deb"' \
         | sed -E 's/^href="(.*)"$/\1/' \
-        | while IFS= read -r link; do basename "$link"; done \
+        | while IFS= read -r link; do
+            link="${link%%\?*}"
+            link="${link%%#*}"
+            basename "$link"
+          done \
         | grep -E "^opera-${channel}_[^/]+_amd64\.deb$" \
         | sort -Vu \
         | tail -n 1 || true)
