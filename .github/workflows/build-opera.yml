@@ -1,5 +1,9 @@
 name: Build Opera AppImages
 
+concurrency:
+  group: opera-appimages
+  cancel-in-progress: false
+
 on:
   workflow_dispatch:
   schedule:
@@ -35,7 +39,7 @@ jobs:
             python3
           rm -rf /var/lib/apt/lists/*
 
-      - name: Delete previous Opera AppImages artifacts
+      - name: Preparation - delete all previous Opera AppImages artifacts (required)
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -78,8 +82,8 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Publish GitHub Release after a successful scheduled or manual build
-        if: success() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+      - name: Publish GitHub Release after every successful build
+        if: success()
         uses: softprops/action-gh-release@v2
         with:
           tag_name: opera-${{ github.run_number }}

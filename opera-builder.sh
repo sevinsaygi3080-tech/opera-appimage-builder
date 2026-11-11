@@ -1,4 +1,3 @@
- 
 #!/usr/bin/env bash
 set -Eeuo pipefail
 umask 022
@@ -234,6 +233,3 @@ _build_channel beta
 _build_channel developer
 
 printf 'All Opera AppImages built successfully in %s\n' "$SCRIPT_ROOT"
- 
-
-Bu kodun tam build’de başarıyla tamamlandığını henüz doğrulamadım.
