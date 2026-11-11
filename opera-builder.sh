@@ -71,7 +71,6 @@ if [ ! -s ./libffmpeg.so ]; then
             srcinfo=$(curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 300 "$aurl" 2>/dev/null) || continue
             LIBFFMPEG_URL=$(printf '%s\n' "$srcinfo" \
                 | grep -Eo 'https?://[^[:space:]]+libffmpeg\.so[^[:space:]]*' \
-                | sed -E 's/[?#].*$//; s/["'"'')>].*$//' \
                 | head -n 1 || true)
             [ -n "$LIBFFMPEG_URL" ] && break
         done
