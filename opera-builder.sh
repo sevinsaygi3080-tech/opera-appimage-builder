@@ -69,9 +69,11 @@ if [ ! -s ./libffmpeg.so ]; then
             "https://aur.archlinux.org/cgit/aur.git/plain/.SRCINFO?h=opera-beta" \
             "https://aur.archlinux.org/cgit/aur.git/plain/.SRCINFO?h=opera-developer"; do
             srcinfo=$(curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 300 "$aurl" 2>/dev/null) || continue
+
             LIBFFMPEG_URL=$(printf '%s\n' "$srcinfo" \
                 | grep -Eo 'https?://[^[:space:]]+libffmpeg\.so[^[:space:]]*' \
                 | head -n 1 || true)
+
             [ -n "$LIBFFMPEG_URL" ] && break
         done
     fi
