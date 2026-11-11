@@ -29,11 +29,9 @@ jobs:
             ca-certificates \
             curl \
             dpkg-dev \
-            wget \
             file \
             binutils \
-            gh \
-            python3
+            gh
           rm -rf /var/lib/apt/lists/*
 
       - name: Build Opera AppImages
@@ -44,34 +42,32 @@ jobs:
           chmod +x ./opera-builder.sh
           bash ./opera-builder.sh
 
-      - name: Delete previous build artifacts
+      - name: Delete previous Opera AppImages artifacts
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          python3 - <<'PY'
-          import json, os, subprocess
+          set -Eeuo pipefail
 
-          repo = os.environ["GITHUB_REPOSITORY"]
+          artifact_ids="$(
+            gh api --paginate \
+              --jq '.artifacts[] | select(.name == "opera-appimages") | .id' \
+              "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100"
+          )"
 
-          result = subprocess.check_output(
-              ["gh", "api", f"repos/{repo}/actions/artifacts?per_page=100"],
-              text=True,
-          )
-          artifacts = json.loads(result).get("artifacts", [])
+          if [[ -z "$artifact_ids" ]]; then
+            echo "No previous opera-appimages artifacts found."
+            exit 0
+          fi
 
-          for artifact in artifacts:
-              if artifact.get("name") == "opera-appimages":
-                  artifact_id = artifact["id"]
-                  print(f"Deleting previous artifact {artifact_id}")
-                  subprocess.run(
-                      ["gh", "api", "--method", "DELETE",
-                       f"repos/{repo}/actions/artifacts/{artifact_id}"],
-                      check=True,
-                  )
-          PY
+          while IFS= read -r artifact_id; do
+            [[ -n "$artifact_id" ]] || continue
+            echo "Deleting previous artifact: ${artifact_id}"
+            gh api --method DELETE \
+              "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}"
+          done <<< "$artifact_ids"
 
-      - name: Upload Artifacts
+      - name: Upload latest artifacts
         uses: actions/upload-artifact@v4
         with:
           name: opera-appimages
@@ -79,7 +75,7 @@ jobs:
             ./*.AppImage
             ./*.AppImage.zsync
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 14
 
       - name: Publish GitHub Release after a successful scheduled or manual build
         if: success() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
