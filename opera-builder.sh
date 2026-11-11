@@ -122,7 +122,7 @@ _build_channel() {
     version=$(dpkg-deb -f "$pkg_tmp" Version) || _die "Downloaded package is invalid for $channel"
     architecture=$(dpkg-deb -f "$pkg_tmp" Architecture) || _die "Could not read package architecture for $channel"
     [ "$architecture" = amd64 ] || _die "Unexpected package architecture for Opera $channel: $architecture"
-    [ -n "$version" ] || _die "Version is empty for $channel"
+    [ -n "$version" ] || _die "Version is empty for Opera $channel"
     mv "$pkg_tmp" "$pkg_path" || _die "Could not store Opera $channel package"
 
     extract_dir="$WORK_DIR/${channel}-extract"
@@ -234,103 +234,6 @@ _build_channel beta
 _build_channel developer
 
 printf 'All Opera AppImages built successfully in %s\n' "$SCRIPT_ROOT"
-```
-
-**`.github/workflows/build-opera.yml`**
-
-```yaml
-name: Build Opera AppImages
-
-concurrency:
-  group: opera-appimages
-  cancel-in-progress: false
-
-on:
-  workflow_dispatch:
-  schedule:
-    - cron: '0 0 * * 1'
-  push:
-    branches:
-      - main
-
-jobs:
-  build-opera:
-    runs-on: ubuntu-latest
-    container:
-      image: node:24-trixie
-    timeout-minutes: 180
-    permissions:
-      contents: write
-      actions: write
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Install required system packages
-        run: |
-          apt-get update
-          apt-get install -y --no-install-recommends \
-            ca-certificates \
-            curl \
-            dpkg-dev \
-            file \
-            binutils \
-            gh \
-            python3
-          rm -rf /var/lib/apt/lists/*
-
-      - name: Preparation - delete all previous Opera AppImages artifacts (required)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-
-          artifact_ids="$(
-            gh api --paginate \
-              --jq '.artifacts[] | select(.name == "opera-appimages") | .id' \
-              "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100"
-          )"
-
-          if [[ -z "$artifact_ids" ]]; then
-            echo "No previous opera-appimages artifacts found."
-            exit 0
-          fi
-
-          while IFS= read -r artifact_id; do
-            [[ -n "$artifact_id" ]] || continue
-            echo "Deleting previous artifact: ${artifact_id}"
-            gh api --method DELETE \
-              "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}"
-          done <<< "$artifact_ids"
-
-      - name: Build Opera AppImages
-        env:
-          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
-        shell: bash
-        run: |
-          chmod +x ./opera-builder.sh
-          bash ./opera-builder.sh
-
-      - name: Upload latest artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: opera-appimages
-          path: |
-            ./*.AppImage
-            ./*.AppImage.zsync
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Publish GitHub Release after every successful build
-        if: success()
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: opera-${{ github.run_number }}
-          files: |
-            ./*.AppImage
-            ./*.AppImage.zsync
-          generate_release_notes: true
-          fail_on_unmatched_files: true
  
+
+Bu kodun tam build’de başarıyla tamamlandığını henüz doğrulamadım.
