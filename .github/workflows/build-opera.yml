@@ -31,16 +31,9 @@ jobs:
             dpkg-dev \
             file \
             binutils \
-            gh
+            gh \
+            python3
           rm -rf /var/lib/apt/lists/*
-
-      - name: Build Opera AppImages
-        env:
-          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
-        shell: bash
-        run: |
-          chmod +x ./opera-builder.sh
-          bash ./opera-builder.sh
 
       - name: Delete previous Opera AppImages artifacts
         env:
@@ -66,6 +59,14 @@ jobs:
             gh api --method DELETE \
               "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}"
           done <<< "$artifact_ids"
+
+      - name: Build Opera AppImages
+        env:
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+        shell: bash
+        run: |
+          chmod +x ./opera-builder.sh
+          bash ./opera-builder.sh
 
       - name: Upload latest artifacts
         uses: actions/upload-artifact@v4
