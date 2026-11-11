@@ -10,7 +10,7 @@ on:
 
 jobs:
   build-opera:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     container:
       image: node:24-trixie
     timeout-minutes: 180
@@ -20,7 +20,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v5
+        uses: actions/checkout@v4
 
       - name: Install required system packages
         run: |
@@ -33,13 +33,12 @@ jobs:
             file \
             binutils \
             gh \
-            libfuse2t64
+            python3
           rm -rf /var/lib/apt/lists/*
 
       - name: Build Opera AppImages
         env:
           GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
-          APPIMAGE_EXTRACT_AND_RUN: "1"
         shell: bash
         run: |
           chmod +x ./opera-builder.sh
@@ -58,27 +57,48 @@ jobs:
       - name: Keep only latest artifact
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
         shell: bash
         run: |
-          ids=$(gh api --paginate \
-            "repos/$REPO/actions/artifacts?name=opera-appimages&per_page=100" \
-            --jq '.artifacts[] | "\(.created_at) \(.id)"' \
-            | sort | awk '{print $2}')
+          python3 - <<'PY'
+          import json, os, subprocess, sys
 
-          if [ -z "$ids" ]; then
-            echo "No opera-appimages artifacts found."
-            exit 0
-          fi
+          repo = os.environ["GITHUB_REPOSITORY"]
 
-          latest=$(printf '%s\n' "$ids" | tail -n 1)
-          echo "Keeping: $latest"
+          try:
+              data = subprocess.check_output(
+                  ["gh", "api", "--paginate", f"repos/{repo}/actions/artifacts?per_page=100"],
+                  text=True
+              )
+          except subprocess.CalledProcessError as e:
+              print("Failed to list artifacts:", e)
+              sys.exit(1)
 
-          for id in $ids; do
-            [ "$id" = "$latest" ] && continue
-            echo "Deleting old artifact: $id"
-            gh api --method DELETE "repos/$REPO/actions/artifacts/$id"
-          done
+          try:
+              artifacts = json.loads(data).get("artifacts", [])
+          except json.JSONDecodeError:
+              print("Failed to parse artifact list JSON")
+              sys.exit(1)
+
+          matching = [a for a in artifacts if a.get("name") == "opera-appimages"]
+          if not matching:
+              print("No opera-appimages artifacts found.")
+              sys.exit(0)
+
+          matching.sort(key=lambda a: a["created_at"])
+          keep = matching[-1]
+          keep_id = keep["id"]
+
+          for artifact in matching:
+              if artifact["id"] == keep_id:
+                  continue
+              print(f"Deleting old artifact: {artifact['id']} ({artifact['name']})")
+              subprocess.run(
+                  ["gh", "api", "--method", "DELETE", f"repos/{repo}/actions/artifacts/{artifact['id']}"],
+                  check=True
+              )
+
+          print(f"Kept latest artifact: {keep_id}")
+          PY
 
       - name: Publish GitHub Release after a successful scheduled or manual build
         if: success() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
