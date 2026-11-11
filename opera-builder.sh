@@ -1,8 +1,4 @@
-Aşağıdaki iki dosyanın içeriğini belirtilen yollarla değiştirin.
-
-**`opera-builder.sh`**
-
-```bash
+ 
 #!/usr/bin/env bash
 set -Eeuo pipefail
 umask 022
@@ -337,4 +333,4 @@ jobs:
             ./*.AppImage.zsync
           generate_release_notes: true
           fail_on_unmatched_files: true
-```
+ 
