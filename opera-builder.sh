@@ -1,3 +1,8 @@
+Aşağıdaki iki dosyanın içeriğini belirtilen yollarla değiştirin.
+
+**`opera-builder.sh`**
+
+```bash
 #!/usr/bin/env bash
 set -Eeuo pipefail
 umask 022
@@ -20,18 +25,27 @@ for cmd in curl grep sed sort tail head find dpkg-deb basename readlink; do
     require_cmd "$cmd"
 done
 
+_download_file() {
+    local url="$1"
+    local target="$2"
+    local tmp="${target}.part"
+
+    rm -f "$tmp"
+    curl -fL --retry 5 --retry-delay 2 --retry-all-errors --retry-connrefused \
+        --connect-timeout 15 --max-time 300 -C - \
+        -o "$tmp" "$url" \
+        || _die "Could not download $url"
+    [ -s "$tmp" ] || _die "Downloaded file is empty: $url"
+    mv "$tmp" "$target" || _die "Could not install $target"
+}
+
 shopt -s nullglob
 mkdir -p "$WORK_DIR"
 cd "$WORK_DIR"
 
 if [ ! -s ./appimagetool ] || [ ! -x ./appimagetool ]; then
     tool_tmp="$WORK_DIR/appimagetool.part"
-    rm -f "$tool_tmp"
-    curl -fL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 300 \
-        -o "$tool_tmp" \
-        https://github.com/pkgforge-dev/appimagetool/releases/latest/download/appimagetool-x86_64-linux \
-        || _die "Could not download appimagetool"
-    [ -s "$tool_tmp" ] || _die "Downloaded appimagetool is empty"
+    _download_file "https://github.com/pkgforge-dev/appimagetool/releases/latest/download/appimagetool-x86_64-linux" "$tool_tmp"
     chmod a+x "$tool_tmp"
     mv "$tool_tmp" ./appimagetool || _die "Could not install appimagetool"
 fi
@@ -45,10 +59,7 @@ if [ ! -s ./libwidevinecdm.so ]; then
     rm -f "$chrome_tmp"
     mkdir -p "$extract_dir"
 
-    curl -fL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 300 \
-        -o "$chrome_tmp" \
-        https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb \
-        || _die "Could not download Chrome package for Widevine"
+    _download_file "https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb" "$chrome_tmp"
     dpkg-deb -f "$chrome_tmp" Package >/dev/null || _die "Downloaded Chrome package is invalid"
     mv "$chrome_tmp" "$chrome_deb" || _die "Could not store Chrome package"
 
@@ -68,7 +79,8 @@ if [ ! -s ./libffmpeg.so ]; then
             "https://aur.archlinux.org/cgit/aur.git/plain/.SRCINFO?h=opera" \
             "https://aur.archlinux.org/cgit/aur.git/plain/.SRCINFO?h=opera-beta" \
             "https://aur.archlinux.org/cgit/aur.git/plain/.SRCINFO?h=opera-developer"; do
-            srcinfo=$(curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 300 "$aurl" 2>/dev/null) || continue
+            srcinfo=$(curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors --retry-connrefused \
+                --connect-timeout 15 --max-time 300 "$aurl" 2>/dev/null) || continue
             LIBFFMPEG_URL=$(printf '%s\n' "$srcinfo" \
                 | grep -Eo 'https?://[^[:space:]]+libffmpeg\.so[^[:space:]]*' \
                 | head -n 1 || true)
@@ -79,12 +91,7 @@ if [ ! -s ./libffmpeg.so ]; then
     [ -n "$LIBFFMPEG_URL" ] || _die "Could not find libffmpeg.so URL. Set LIBFFMPEG_URL manually."
 
     ffmpeg_tmp="$WORK_DIR/libffmpeg.so.part"
-    rm -f "$ffmpeg_tmp"
-    curl -fL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 300 \
-        -o "$ffmpeg_tmp" "$LIBFFMPEG_URL" \
-        || _die "Could not download libffmpeg.so"
-
-    [ -s "$ffmpeg_tmp" ] || _die "Downloaded libffmpeg.so is empty"
+    _download_file "$LIBFFMPEG_URL" "$ffmpeg_tmp"
     mv "$ffmpeg_tmp" ./libffmpeg.so || _die "Could not store libffmpeg.so"
 fi
 
@@ -94,7 +101,8 @@ _build_channel() {
 
     printf 'Building Opera %s...\n' "$channel"
 
-    page=$(curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 300 "$base_url" 2>/dev/null) \
+    page=$(curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors --retry-connrefused \
+        --connect-timeout 15 --max-time 300 "$base_url" 2>/dev/null) \
         || _die "Could not read Opera $channel package index"
 
     package_name=$(printf '%s\n' "$page" \
@@ -113,15 +121,12 @@ _build_channel() {
 
     pkg_path="$WORK_DIR/${channel}.deb"
     pkg_tmp="$pkg_path.part"
-    rm -f "$pkg_tmp"
-    curl -fL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 300 \
-        -o "$pkg_tmp" "${base_url}/${package_name}" \
-        || _die "Could not download Opera $channel package"
+    _download_file "${base_url}/${package_name}" "$pkg_tmp"
 
     version=$(dpkg-deb -f "$pkg_tmp" Version) || _die "Downloaded package is invalid for $channel"
     architecture=$(dpkg-deb -f "$pkg_tmp" Architecture) || _die "Could not read package architecture for $channel"
     [ "$architecture" = amd64 ] || _die "Unexpected package architecture for Opera $channel: $architecture"
-    [ -n "$version" ] || _die "Version is empty for Opera $channel"
+    [ -n "$version" ] || _die "Version is empty for $channel"
     mv "$pkg_tmp" "$pkg_path" || _die "Could not store Opera $channel package"
 
     extract_dir="$WORK_DIR/${channel}-extract"
@@ -233,3 +238,103 @@ _build_channel beta
 _build_channel developer
 
 printf 'All Opera AppImages built successfully in %s\n' "$SCRIPT_ROOT"
+```
+
+**`.github/workflows/build-opera.yml`**
+
+```yaml
+name: Build Opera AppImages
+
+concurrency:
+  group: opera-appimages
+  cancel-in-progress: false
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 0 * * 1'
+  push:
+    branches:
+      - main
+
+jobs:
+  build-opera:
+    runs-on: ubuntu-latest
+    container:
+      image: node:24-trixie
+    timeout-minutes: 180
+    permissions:
+      contents: write
+      actions: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install required system packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates \
+            curl \
+            dpkg-dev \
+            file \
+            binutils \
+            gh \
+            python3
+          rm -rf /var/lib/apt/lists/*
+
+      - name: Preparation - delete all previous Opera AppImages artifacts (required)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          artifact_ids="$(
+            gh api --paginate \
+              --jq '.artifacts[] | select(.name == "opera-appimages") | .id' \
+              "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100"
+          )"
+
+          if [[ -z "$artifact_ids" ]]; then
+            echo "No previous opera-appimages artifacts found."
+            exit 0
+          fi
+
+          while IFS= read -r artifact_id; do
+            [[ -n "$artifact_id" ]] || continue
+            echo "Deleting previous artifact: ${artifact_id}"
+            gh api --method DELETE \
+              "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}"
+          done <<< "$artifact_ids"
+
+      - name: Build Opera AppImages
+        env:
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+        shell: bash
+        run: |
+          chmod +x ./opera-builder.sh
+          bash ./opera-builder.sh
+
+      - name: Upload latest artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: opera-appimages
+          path: |
+            ./*.AppImage
+            ./*.AppImage.zsync
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish GitHub Release after every successful build
+        if: success()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: opera-${{ github.run_number }}
+          files: |
+            ./*.AppImage
+            ./*.AppImage.zsync
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+```
