@@ -1,0 +1,11 @@
+# Build çıktıları
+*.AppImage
+*.zsync
+SHA256SUMS
+versions.json
+
+# Önbellek
+.cache/
+
+# Geçici build dizinleri
+tmp/
