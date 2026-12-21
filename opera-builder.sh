@@ -80,9 +80,15 @@ require_cmd() {
     command -v "$1" >/dev/null 2>&1 || _die "Required command not found: $1"
 }
 
-for cmd in curl grep sed sort tail head find dpkg-deb basename readlink dd od awk readelf jq sha256sum; do
+for cmd in curl grep sed sort tail head find dpkg-deb basename readlink dd od awk readelf jq sha256sum stat; do
     require_cmd "$cmd"
 done
+
+WIDEVINE_CACHE_MAX_AGE_DAYS="${WIDEVINE_CACHE_MAX_AGE_DAYS:-30}"
+[[ "$WIDEVINE_CACHE_MAX_AGE_DAYS" =~ ^(0|[1-9][0-9]{0,3})$ ]] \
+    && [ "$WIDEVINE_CACHE_MAX_AGE_DAYS" -le 3650 ] \
+    || _die "WIDEVINE_CACHE_MAX_AGE_DAYS must be an integer between 0 and 3650"
+WIDEVINE_CACHE_MAX_AGE_SECONDS=$((WIDEVINE_CACHE_MAX_AGE_DAYS * 86400))
 
 if [ "$EUID" -ne 0 ]; then
     if [ -n "$(command -v sudo)" ]; then
@@ -162,14 +168,19 @@ chmod a+x ./appimagetool || _die "Could not make appimagetool executable"
 if [ ! -s ./libwidevinecdm.so ]; then
     cached_widevine="$CACHE_DIR/libwidevinecdm.so"
 
-    if [ -s "$cached_widevine" ]; then
-        _log "Using cached Widevine: $cached_widevine"
+    if [ -s "$cached_widevine" ] \
+        && [ "$WIDEVINE_CACHE_MAX_AGE_DAYS" -gt 0 ] \
+        && _cache_is_fresh "$cached_widevine" "$WIDEVINE_CACHE_MAX_AGE_SECONDS"; then
+        _log "Using fresh cached Widevine: $cached_widevine"
         # Önbellekteki sürümü göster
         if [ -f "$CACHE_DIR/widevine_version.txt" ]; then
             _log "Widevine version (cached): $(cat "$CACHE_DIR/widevine_version.txt")"
         fi
         cp "$cached_widevine" ./libwidevinecdm.so || _die "Could not copy cached Widevine"
     else
+        if [ -s "$cached_widevine" ]; then
+            _warn "Cached Widevine is expired (maximum age: ${WIDEVINE_CACHE_MAX_AGE_DAYS} days); refreshing it."
+        fi
         chrome_deb="$WORK_DIR/google-chrome-stable_current_${DEB_ARCH}.deb"
         # BUILD_ID ile benzersiz isim — paralel çalışmada çakışma olmaz (#6)
         extract_dir="$WORK_DIR/chrome-extract-${BUILD_ID}"

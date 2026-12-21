@@ -99,6 +99,22 @@ else
 fi
 rm -f "$digest_tmp"
 
+_log "=== Widevine cache TTL ==="
+widevine_cache_tmp=$(mktemp)
+printf 'cached module placeholder\n' > "$widevine_cache_tmp"
+widevine_cache_mtime=$(stat -c '%Y' "$widevine_cache_tmp")
+if _cache_is_fresh "$widevine_cache_tmp" 60 "$((widevine_cache_mtime + 30))"; then
+    _assert "yeni önbellek geçerli" "fresh" "fresh"
+else
+    _assert "yeni önbellek geçerli" "stale" "fresh"
+fi
+if _cache_is_fresh "$widevine_cache_tmp" 60 "$((widevine_cache_mtime + 3600))"; then
+    _assert "TTL aşan önbellek eski sayıldı" "fresh" "stale"
+else
+    _assert "TTL aşan önbellek eski sayıldı" "stale" "stale"
+fi
+rm -f "$widevine_cache_tmp"
+
 _log "=== unverified FFmpeg opt-in policy ==="
 policy_digest=$(printf 'trusted digest test\n' | sha256sum | awk '{print $1}')
 if _require_sha256_or_opt_in "$policy_digest" 0 "test artifact"; then

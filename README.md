@@ -40,7 +40,7 @@ OPERA_CACHE_DIR=/var/cache/opera-builder bash opera-builder.sh
 
 ```bash
 bash opera-builder-test.sh
-# → 19 geçti, 0 başarısız
+# → 21 geçti, 0 başarısız
 ```
 
 `opera-builder-test.sh` indirme yapmayan birim testleridir ve üretim koduyla aynı yardımcı fonksiyonları `opera-builder-lib.sh` dosyasından yükler. CI ayrıca oluşturulan her AppImage'ı hedef mimari açısından doğrular ve FUSE gerektirmeyen extract-and-run modunda headless `--version` başlatma testi yapar (`opera-builder-smoke-test.sh`).
@@ -66,6 +66,7 @@ GitHub → Actions → Build Opera AppImages → Run workflow
 | `ARCH` | `uname -m` | Hedef mimari: `x86_64` veya `aarch64` |
 | `WORK_DIR` | `./tmp/build-<id>` | Build dizini; elle belirtilirse otomatik silinmez |
 | `OPERA_CACHE_DIR` | `./.cache/opera-builder` | Mimariye özel alt dizinleri olan Widevine ve FFmpeg önbellek kökü |
+| `WIDEVINE_CACHE_MAX_AGE_DAYS` | `30` | Widevine önbelleğinin yenilenme süresi; `0` her build'de yeniler |
 | `LIBFFMPEG_URL` | (otomatik) | FFmpeg URL'sini elle geçersiz kıl |
 | `LIBFFMPEG_SHA256` | (GitHub release API'den otomatik) | Özel FFmpeg URL'si için beklenen SHA-256 özeti |
 | `ALLOW_UNVERIFIED_LIBFFMPEG` | `0` | Digest olmayan FFmpeg kaynağını bilerek kabul etmek için `1` yap |
@@ -76,7 +77,7 @@ GitHub → Actions → Build Opera AppImages → Run workflow
 
 ## Önbellek
 
-İlk build'de `~300 MB` indirilir (Chrome + FFmpeg). Sonraki build'lerde önbellekten alınır:
+İlk build'de `~300 MB` indirilir (Chrome + FFmpeg). Sonraki build'lerde önbellekten alınır; varsayılan olarak 30 günden eski Widevine kopyası Chrome paketinden yenilenir (`WIDEVINE_CACHE_MAX_AGE_DAYS` ile ayarlanabilir):
 
 ```
 .cache/opera-builder/

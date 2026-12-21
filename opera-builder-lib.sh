@@ -40,6 +40,19 @@ _verify_sha256() {
         || _die "SHA-256 verification failed for $file"
 }
 
+_cache_is_fresh() {
+    local file="$1"
+    local max_age_seconds="$2"
+    local now="${3:-$(date +%s)}"
+    local mtime
+
+    [[ "$max_age_seconds" =~ ^[0-9]+$ && "$now" =~ ^[0-9]+$ ]] || return 2
+    [ -s "$file" ] || return 1
+    mtime=$(stat -c '%Y' -- "$file") || return 2
+    [[ "$mtime" =~ ^[0-9]+$ ]] || return 2
+    (( now >= mtime && now - mtime <= max_age_seconds ))
+}
+
 _require_sha256_or_opt_in() {
     local expected="${1:-}"
     local allow_unverified="${2:-0}"
