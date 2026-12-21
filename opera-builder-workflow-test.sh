@@ -36,3 +36,16 @@ for _ in {1..3000}; do
 done
 assert_equal 'large release notes parse safely with pipefail enabled' \
     "$(release_version "$large_body" stable)" '123.4.5.6'
+
+ffmpeg_old=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+ffmpeg_new=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+assert_equal 'unchanged published channels and FFmpeg do not trigger a build' \
+    "$(release_inputs_changed 123.4.5.6 '' 125.6.7.8 "$ffmpeg_old" 123.4.5.6 124.5.6.7 125.6.7.8 "$ffmpeg_old")" false
+assert_equal 'FFmpeg digest change triggers a security refresh build' \
+    "$(release_inputs_changed 123.4.5.6 '' 125.6.7.8 "$ffmpeg_new" 123.4.5.6 124.5.6.7 125.6.7.8 "$ffmpeg_old")" true
+assert_equal 'available channel version change triggers a build' \
+    "$(release_inputs_changed 123.4.5.7 '' 125.6.7.8 "$ffmpeg_old" 123.4.5.6 124.5.6.7 125.6.7.8 "$ffmpeg_old")" true
+assert_equal 'missing channel is ignored when other channels are unchanged' \
+    "$(release_inputs_changed 123.4.5.6 '' 125.6.7.8 "$ffmpeg_old" 123.4.5.6 124.5.6.7 125.6.7.8 "$ffmpeg_old")" false
+assert_equal 'no available channels never schedules an empty build' \
+    "$(release_inputs_changed '' '' '' "$ffmpeg_new" '' '' '' "$ffmpeg_old")" false

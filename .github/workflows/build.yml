@@ -144,10 +144,8 @@ jobs:
               prev_stable=$(printf '%s\n' "$body" | grep -Eo 'stable: [^ ]+' | head -1 | awk '{print $2}' || true)
             fi
 
-            [ -z "$stable" ] || [ "$prev_stable" = "$stable" ] || { echo true; return; }
-            [ -z "$beta" ] || [ "$prev_beta" = "$beta" ] || { echo true; return; }
-            [ -z "$developer" ] || [ "$prev_developer" = "$developer" ] || { echo true; return; }
-            echo false
+            release_inputs_changed "$stable" "$beta" "$developer" "$ffmpeg_sha" \
+              "$prev_stable" "$prev_beta" "$prev_developer" "$previous_ffmpeg_sha"
           }
 
           X86_STABLE=$(fetch_latest stable amd64)
