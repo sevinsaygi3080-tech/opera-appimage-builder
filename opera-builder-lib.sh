@@ -339,16 +339,6 @@ _write_build_manifests() {
         appimage_names+=("$fname")
     done
 
-    sum_tmp="$script_root/SHA256SUMS.tmp.$$"
-    (
-        cd "$script_root" || exit 1
-        sha256sum -- "${appimage_names[@]}"
-    ) > "$sum_tmp" || {
-        rm -f -- "$sum_tmp"
-        _die "Could not write SHA256SUMS"
-    }
-    mv "$sum_tmp" "$script_root/SHA256SUMS" || _die "Could not finalize SHA256SUMS"
-
     if [ -n "$ffmpeg_expected_sha" ]; then
         [[ "$ffmpeg_expected_sha" =~ ^[[:xdigit:]]{64}$ ]] \
             || _die "Invalid expected FFmpeg SHA-256"
@@ -358,10 +348,12 @@ _write_build_manifests() {
     else
         ffmpeg_verified=false
     fi
-    if [ -n "$appimagetool_sha" ]; then
-        [[ "$appimagetool_sha" =~ ^[[:xdigit:]]{64}$ ]] \
-            || _die "Invalid appimagetool SHA-256"
-    fi
+    [[ "$appimagetool_sha" =~ ^[[:xdigit:]]{64}$ ]] \
+        || _die "Missing or invalid appimagetool SHA-256"
+    [ -s "$work_dir/appimagetool" ] \
+        || _die "Verified appimagetool file is missing from the work directory"
+    _sha256_matches "$work_dir/appimagetool" "$appimagetool_sha" \
+        || _die "appimagetool SHA-256 does not match the expected release digest"
     if [ -n "$widevine_sha" ]; then
         [[ "$widevine_sha" =~ ^[[:xdigit:]]{64}$ ]] \
             || _die "Invalid Widevine SHA-256"
@@ -379,6 +371,16 @@ _write_build_manifests() {
             && [[ "$chrome_sha" =~ ^[[:xdigit:]]{64}$ ]] \
             || _die "Incomplete verified Chrome repository provenance"
     fi
+
+    sum_tmp="$script_root/SHA256SUMS.tmp.$$"
+    (
+        cd "$script_root" || exit 1
+        sha256sum -- "${appimage_names[@]}"
+    ) > "$sum_tmp" || {
+        rm -f -- "$sum_tmp"
+        _die "Could not write SHA256SUMS"
+    }
+    mv "$sum_tmp" "$script_root/SHA256SUMS" || _die "Could not finalize SHA256SUMS"
 
     channels_json='{}'
     for channel in stable beta developer; do

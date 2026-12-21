@@ -278,6 +278,7 @@ _log "=== manifest generation ==="
 manifest_root=$(mktemp -d)
 manifest_work=$(mktemp -d)
 manifest_cache=$(mktemp -d)
+printf 'trusted digest test\n' > "$manifest_work/appimagetool"
 for channel in stable beta developer; do
     fname="Opera-Web-Browser-${channel}-9.8.7.6-${APPIMAGE_ARCH}.AppImage"
     printf 'test Debian input for %s\n' "$channel" > "$manifest_work/opera-${channel}.deb"
@@ -305,6 +306,8 @@ expected_sha=$(sha256sum "$manifest_root/Opera-Web-Browser-stable-9.8.7.6-${APPI
 _assert "versions.json özeti dosyayla eşleşti" "$stable_sha" "$expected_sha"
 provenance_tool_sha=$(jq -r '.build_inputs.appimagetool.sha256' "$manifest_root/versions.json")
 _assert "build girdisi digest'i manifestte saklandı" "$provenance_tool_sha" "$policy_digest"
+provenance_tool_verified=$(jq -r '.build_inputs.appimagetool.sha256_verified' "$manifest_root/versions.json")
+_assert "appimagetool doğrulama bayrağı actual dosya hash'iyle desteklendi" "$provenance_tool_verified" "true"
 provenance_deb_sha=$(jq -r '.channels.stable.deb.sha256' "$manifest_root/versions.json")
 expected_deb_sha=$(sha256sum "$manifest_work/opera-stable.deb" | awk '{print $1}')
 _assert "Opera .deb digest'i manifestte saklandı" "$provenance_deb_sha" "$expected_deb_sha"
@@ -320,6 +323,29 @@ widevine_digest_status=$(jq -r '.build_inputs.widevine.sha256_verified' "$manife
 _assert "Widevine upstream checksum doğrulaması olmadığı belirtildi" "$widevine_digest_status" "false"
 ffmpeg_digest_status=$(jq -r '.build_inputs.ffmpeg.sha256_verified' "$manifest_root/versions.json")
 _assert "FFmpeg digest doğrulama durumu kaydedildi" "$ffmpeg_digest_status" "true"
+manifest_bad_root=$(mktemp -d)
+manifest_bad_work=$(mktemp -d)
+for channel in stable beta developer; do
+    cp "$manifest_root/Opera-Web-Browser-${channel}-9.8.7.6-${APPIMAGE_ARCH}.AppImage" "$manifest_bad_root/"
+    cp "$manifest_work/result-${channel}.txt" "$manifest_bad_work/"
+done
+printf 'tampered appimagetool\n' > "$manifest_bad_work/appimagetool"
+if (
+    _die() { printf '[EXPECTED FAILURE] %s\n' "$*" >&2; exit 1; }
+    _write_build_manifests "$manifest_bad_root" "$manifest_bad_work" "$APPIMAGE_ARCH" "$manifest_cache" \
+        appimagetool-x86_64-linux https://example.invalid/appimagetool "$policy_digest" \
+        https://example.invalid/libffmpeg.so "$policy_digest" "$policy_digest" \
+        https://example.invalid/chrome.deb 125.0.0.0 "$policy_digest" \
+        4.5.6.7 "$policy_digest" \
+        https://example.invalid/google-chrome/InRelease EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796 true
+); then
+    _assert "appimagetool hash uyuşmazlığı reddedildi" "accepted" "rejected"
+else
+    _assert "appimagetool hash uyuşmazlığı reddedildi" "rejected" "rejected"
+fi
+_assert "girdi doğrulaması başarısızken SHA256SUMS üretilmedi" \
+    "$([ -e "$manifest_bad_root/SHA256SUMS" ] && echo exists || echo absent)" "absent"
+rm -rf "$manifest_bad_root" "$manifest_bad_work"
 rm -rf "$manifest_root" "$manifest_work" "$manifest_cache"
 
 # ---- SONUÇ ----
