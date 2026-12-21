@@ -6,6 +6,8 @@ SCRIPT_DIR=$(CDPATH= cd "$(dirname "$0")" && pwd)
 ARCH=x86_64
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
+mkdir -p "$fixture/verifier-source"
+cp "$SCRIPT_DIR/opera-builder-verify-artifacts.py" "$fixture/verifier-source/"
 
 for channel in stable beta developer; do
     printf 'artifact fixture for %s\n' "$channel" \
@@ -36,7 +38,7 @@ cp "$fixture/SHA256SUMS" "$fixture/valid-SHA256SUMS"
 cp "$fixture/versions.json" "$fixture/valid-versions.json"
 
 verify() {
-    (cd "$fixture" && python3 "$SCRIPT_DIR/opera-builder-verify-artifacts.py" "$ARCH")
+    (cd "$fixture" && python3 verifier-source/opera-builder-verify-artifacts.py "$ARCH")
 }
 expect_rejection() {
     local description="$1"
