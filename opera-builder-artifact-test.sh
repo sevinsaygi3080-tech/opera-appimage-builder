@@ -53,6 +53,9 @@ printf '[PASS] valid artifact set accepted\n'
 printf '%064d  %s\n' 0 "Opera-Web-Browser-stable-1.2.3.4-${ARCH}.AppImage" > "$fixture/SHA256SUMS"
 expect_rejection 'corrupted or incomplete checksum manifest'
 cp "$fixture/valid-SHA256SUMS" "$fixture/SHA256SUMS"
+printf '{invalid json\n' > "$fixture/versions.json"
+expect_rejection 'malformed versions.json'
+cp "$fixture/valid-versions.json" "$fixture/versions.json"
 
 python3 - "$fixture/versions.json" <<'PY'
 import json
@@ -102,3 +105,30 @@ filename = "Opera-Web-Browser-extra-1.2.3.4-x86_64.AppImage"
 )
 PY
 expect_rejection 'unexpected AppImage'
+
+cp "$fixture/valid-versions.json" "$fixture/versions.json"
+cp "$fixture/valid-SHA256SUMS" "$fixture/SHA256SUMS"
+python3 - "$fixture" <<'PY'
+import hashlib
+import json
+import sys
+from pathlib import Path
+root = Path(sys.argv[1])
+manifest_path = root / "versions.json"
+manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+stable = root / manifest["channels"]["stable"]["file"]
+target = root / "stable-payload"
+target.write_bytes(stable.read_bytes())
+stable.unlink()
+stable.symlink_to(target.name)
+checksums = []
+for channel in ("stable", "beta", "developer"):
+    record = manifest["channels"][channel]
+    filename = record["file"]
+    digest = hashlib.sha256((root / filename).read_bytes()).hexdigest()
+    record["sha256"] = digest
+    checksums.append(f"{digest}  {filename}")
+manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+(root / "SHA256SUMS").write_text("\n".join(checksums) + "\n", encoding="utf-8")
+PY
+expect_rejection 'symlinked AppImage'

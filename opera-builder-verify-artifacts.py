@@ -12,11 +12,19 @@ CHANNELS = {"stable", "beta", "developer"}
 DIGEST_RE = re.compile(r"^[a-fA-F0-9]{64}$")
 
 
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def verify_artifacts(root: Path, arch: str) -> None:
     sums_path = root / "SHA256SUMS"
     versions_path = root / "versions.json"
-    if not sums_path.is_file() or not versions_path.is_file():
-        raise ValueError("SHA256SUMS and versions.json are required")
+    if any(path.is_symlink() or not path.is_file() for path in (sums_path, versions_path)):
+        raise ValueError("SHA256SUMS and versions.json must be regular, non-symlink files")
 
     checksums: dict[str, str] = {}
     for line_number, line in enumerate(sums_path.read_text(encoding="utf-8").splitlines(), 1):
@@ -29,6 +37,8 @@ def verify_artifacts(root: Path, arch: str) -> None:
         checksums[filename] = digest.lower()
 
     manifest = json.loads(versions_path.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict):
+        raise ValueError("versions.json must contain a JSON object")
     if manifest.get("arch") != arch:
         raise ValueError(f"Manifest architecture mismatch: {manifest.get('arch')} != {arch}")
     channels = manifest.get("channels")
@@ -54,9 +64,9 @@ def verify_artifacts(root: Path, arch: str) -> None:
             raise ValueError(f"SHA256SUMS and versions.json disagree for {filename}")
 
         image_path = root / filename
-        if not image_path.is_file():
-            raise ValueError(f"AppImage is missing: {filename}")
-        actual_hash = hashlib.sha256(image_path.read_bytes()).hexdigest()
+        if image_path.is_symlink() or not image_path.is_file():
+            raise ValueError(f"AppImage is missing or is not a regular file: {filename}")
+        actual_hash = _sha256_file(image_path)
         if actual_hash != expected_hash.lower():
             raise ValueError(f"AppImage content does not match versions.json: {filename}")
         expected_files.add(filename)
@@ -76,7 +86,7 @@ def main() -> int:
         return 2
     try:
         verify_artifacts(Path.cwd(), sys.argv[1])
-    except (OSError, ValueError, json.JSONDecodeError) as error:
+    except (OSError, ValueError) as error:
         print(f"Artifact verification failed: {error}", file=sys.stderr)
         return 1
     print("Downloaded AppImages match SHA256SUMS and versions.json")
