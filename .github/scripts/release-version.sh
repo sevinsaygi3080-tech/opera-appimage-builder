@@ -63,3 +63,33 @@ release_inputs_changed() {
     [ -z "$ffmpeg_sha" ] || [ "$ffmpeg_sha" = "$previous_ffmpeg_sha" ] || { printf 'true\n'; return 0; }
     printf 'false\n'
 }
+
+# Decide whether one architecture's release inputs require a build. Call once
+# per architecture with that architecture's current and previously published inputs.
+architecture_inputs_changed() {
+    local stable="$1" beta="$2" developer="$3" ffmpeg_sha="$4" chrome_version="$5"
+    local previous_stable="$6" previous_beta="$7" previous_developer="$8"
+    local previous_ffmpeg_sha="$9" previous_chrome_version="${10}"
+
+    if [ -z "$stable" ] && [ -z "$beta" ] && [ -z "$developer" ]; then
+        printf 'false\n'
+        return 0
+    fi
+    if [ "$(chrome_package_changed "$chrome_version" "$previous_chrome_version")" = true ]; then
+        printf 'true\n'
+        return 0
+    fi
+    release_inputs_changed "$stable" "$beta" "$developer" "$ffmpeg_sha" \
+        "$previous_stable" "$previous_beta" "$previous_developer" "$previous_ffmpeg_sha"
+}
+
+# Produce the exact matrix JSON from independent per-architecture decisions.
+build_arches_json() {
+    case "$1:$2" in
+        true:true) printf '["x86_64","aarch64"]\n' ;;
+        true:false) printf '["x86_64"]\n' ;;
+        false:true) printf '["aarch64"]\n' ;;
+        false:false) printf '[]\n' ;;
+        *) return 1 ;;
+    esac
+}

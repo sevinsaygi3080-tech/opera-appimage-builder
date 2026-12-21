@@ -49,6 +49,27 @@ assert_equal 'Chrome security package version change triggers a build' \
     "$(chrome_package_changed 145.0.7600.0-1 144.0.7540.0-1)" true
 assert_equal 'missing prior Chrome version triggers a build' \
     "$(chrome_package_changed 144.0.7540.0-1 '')" true
+assert_equal 'x86_64 Chrome change triggers only its architecture decision' \
+    "$(architecture_inputs_changed 123.4.5.6 '' 125.6.7.8 "$ffmpeg_old" 144.0.7540.0-1 123.4.5.6 124.5.6.7 125.6.7.8 "$ffmpeg_old" 143.0.7499.192-1)" true
+assert_equal 'unchanged AArch64 Chrome input does not trigger its architecture decision' \
+    "$(architecture_inputs_changed 123.4.5.6 '' 125.6.7.8 "$ffmpeg_old" 145.0.7600.0-1 123.4.5.6 124.5.6.7 125.6.7.8 "$ffmpeg_old" 145.0.7600.0-1)" false
+assert_equal 'AArch64 Chrome change triggers only its architecture decision' \
+    "$(architecture_inputs_changed 123.4.5.6 '' 125.6.7.8 "$ffmpeg_old" 146.0.1.0-1 123.4.5.6 124.5.6.7 125.6.7.8 "$ffmpeg_old" 145.0.7600.0-1)" true
+assert_equal 'unchanged x86_64 Chrome input does not trigger its architecture decision' \
+    "$(architecture_inputs_changed 123.4.5.6 '' 125.6.7.8 "$ffmpeg_old" 144.0.7540.0-1 123.4.5.6 124.5.6.7 125.6.7.8 "$ffmpeg_old" 144.0.7540.0-1)" false
+assert_equal 'x86_64-only decision maps to x86_64 matrix entry' \
+    "$(build_arches_json true false)" '["x86_64"]'
+assert_equal 'AArch64-only decision maps to aarch64 matrix entry' \
+    "$(build_arches_json false true)" '["aarch64"]'
+assert_equal 'both architecture decisions map to both matrix entries' \
+    "$(build_arches_json true true)" '["x86_64","aarch64"]'
+assert_equal 'no changed architectures produce an empty matrix' \
+    "$(build_arches_json false false)" '[]'
+if build_arches_json true maybe >/dev/null 2>&1; then
+    printf '[FAIL] invalid architecture decision rejected\n' >&2
+    exit 1
+fi
+printf '[PASS] invalid architecture decision rejected\n'
 assert_equal 'manual x86_64 cache inputs map to x86 outputs' \
     "$(cache_version_outputs_for_arch x86_64 123.4.5.6 144.0.7540.0-1)" $'x86_stable=123.4.5.6\nx86_chrome=144.0.7540.0-1'
 assert_equal 'manual AArch64 cache inputs map to ARM outputs' \
@@ -76,6 +97,11 @@ grep -Fq '_verified_apt_package "$CHROME_DEB_REPO_URL" stable main' "$workflow_f
 grep -Fq '_prepare_apt_key "$GOOGLE_KEY_URL" "$GOOGLE_KEY_FINGERPRINT"' "$workflow_file" \
     || { printf '[FAIL] workflow does not pin the Google APT signing key\n' >&2; exit 1; }
 printf '[PASS] Chrome version discovery uses pinned, signed APT metadata\n'
+grep -Fq 'architecture_inputs_changed "$stable" "$beta" "$developer" "$ffmpeg_sha" "$chrome_version"' "$workflow_file" \
+    || { printf '[FAIL] workflow does not use architecture-isolated input decisions\n' >&2; exit 1; }
+grep -Fq 'BUILD_ARCHES_JSON=$(build_arches_json "$X86_SHOULD_BUILD" "$ARM_SHOULD_BUILD")' "$workflow_file" \
+    || { printf '[FAIL] workflow matrix does not use tested architecture routing\n' >&2; exit 1; }
+printf '[PASS] scheduled build decisions route through tested architecture mapping\n'
 assert_equal 'available channel version change triggers a build' \
     "$(release_inputs_changed 123.4.5.7 '' 125.6.7.8 "$ffmpeg_old" 123.4.5.6 124.5.6.7 125.6.7.8 "$ffmpeg_old")" true
 assert_equal 'missing channel is ignored when other channels are unchanged' \

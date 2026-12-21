@@ -155,14 +155,6 @@ jobs:
                 "$versions_dir/versions.json" 2>/dev/null || true)
             fi
             rm -rf -- "$versions_dir"
-            if [ "$(chrome_package_changed "$chrome_version" "$previous_chrome_version")" = true ]; then
-              echo true
-              return
-            fi
-            if [ -n "$ffmpeg_sha" ] && [ "$previous_ffmpeg_sha" != "$ffmpeg_sha" ]; then
-              echo true
-              return
-            fi
 
             body=$(gh release view "$tag" --json body --jq '.body' 2>/dev/null || true)
             prev_stable=$(release_version "$body" stable)
@@ -172,8 +164,8 @@ jobs:
               prev_stable=$(printf '%s\n' "$body" | grep -Eo 'stable: [^ ]+' | head -1 | awk '{print $2}' || true)
             fi
 
-            release_inputs_changed "$stable" "$beta" "$developer" "$ffmpeg_sha" \
-              "$prev_stable" "$prev_beta" "$prev_developer" "$previous_ffmpeg_sha"
+            architecture_inputs_changed "$stable" "$beta" "$developer" "$ffmpeg_sha" "$chrome_version" \
+              "$prev_stable" "$prev_beta" "$prev_developer" "$previous_ffmpeg_sha" "$previous_chrome_version"
           }
 
           GOOGLE_APT_KEYRING=$(_prepare_apt_key "$GOOGLE_KEY_URL" "$GOOGLE_KEY_FINGERPRINT" \
@@ -246,12 +238,9 @@ jobs:
 
           X86_SHOULD_BUILD=$(should_build_arch continuous "$X86_STABLE" "$X86_BETA" "$X86_DEVELOPER" "$X86_FFMPEG_SHA" "$X86_CHROME")
           ARM_SHOULD_BUILD=$(should_build_arch continuous-aarch64 "$ARM_STABLE" "$ARM_BETA" "$ARM_DEVELOPER" "$ARM_FFMPEG_SHA" "$ARM_CHROME")
-          BUILD_ARCHES=()
-          [ "$X86_SHOULD_BUILD" = true ] && BUILD_ARCHES+=(x86_64)
-          [ "$ARM_SHOULD_BUILD" = true ] && BUILD_ARCHES+=(aarch64)
-          BUILD_ARCHES_JSON=$(printf '%s\n' "${BUILD_ARCHES[@]}" | jq -Rsc 'split("\n") | map(select(length > 0))')
+          BUILD_ARCHES_JSON=$(build_arches_json "$X86_SHOULD_BUILD" "$ARM_SHOULD_BUILD")
           SHOULD_BUILD=false
-          [ "${#BUILD_ARCHES[@]}" -gt 0 ] && SHOULD_BUILD=true
+          [ "$BUILD_ARCHES_JSON" != '[]' ] && SHOULD_BUILD=true
 
           {
             echo "x86_stable=$X86_STABLE"
