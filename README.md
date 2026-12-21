@@ -40,7 +40,7 @@ OPERA_CACHE_DIR=/var/cache/opera-builder bash opera-builder.sh
 
 ```bash
 bash opera-builder-test.sh
-# → 10 geçti, 0 başarısız
+# → 13 geçti, 0 başarısız
 ```
 
 `opera-builder-test.sh` indirme yapmayan birim testleridir ve üretim koduyla aynı yardımcı fonksiyonları `opera-builder-lib.sh` dosyasından yükler. CI ayrıca oluşturulan her AppImage'ı hedef mimari açısından doğrular ve FUSE gerektirmeyen extract-and-run modunda headless `--version` başlatma testi yapar (`opera-builder-smoke-test.sh`).

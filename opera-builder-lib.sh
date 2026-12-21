@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Shared helper functions for the Opera AppImage builder and its tests.
-# Caller supplies _die and APPIMAGE_ARCH before sourcing this file.
+# Caller supplies _die, _log, and APPIMAGE_ARCH before sourcing this file.
 
 _verify_elf() {
     local file="$1"
@@ -67,4 +67,69 @@ _ver_sort() {
             print key, $0
         }' | sort | awk '{print $NF}'
     fi
+}
+
+_write_build_manifests() {
+    local script_root="$1"
+    local work_dir="$2"
+    local arch="$3"
+    local cache_dir="$4"
+    local channel result_file fname appimage version sha size
+    local sum_tmp versions_tmp wv_ver first
+    local -a appimage_names=()
+
+    for channel in stable beta developer; do
+        result_file="$work_dir/result-${channel}.txt"
+        [ -s "$result_file" ] || _die "Build result is missing for Opera $channel"
+        IFS= read -r fname < "$result_file" || _die "Could not read build result for Opera $channel"
+        appimage="$script_root/$fname"
+        [ -s "$appimage" ] || _die "AppImage output is missing: $fname"
+        appimage_names+=("$fname")
+    done
+
+    sum_tmp="$script_root/SHA256SUMS.tmp.$$"
+    (
+        cd "$script_root" || exit 1
+        sha256sum -- "${appimage_names[@]}"
+    ) > "$sum_tmp" || {
+        rm -f -- "$sum_tmp"
+        _die "Could not write SHA256SUMS"
+    }
+    mv "$sum_tmp" "$script_root/SHA256SUMS" || _die "Could not finalize SHA256SUMS"
+
+    versions_tmp="$script_root/versions.json.tmp.$$"
+    {
+        printf '{\n'
+        printf '  "built_at": "%s",\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        printf '  "arch": "%s",\n' "$arch"
+        wv_ver=""
+        [ -f "$cache_dir/widevine_version.txt" ] \
+            && wv_ver=$(cat "$cache_dir/widevine_version.txt") || true
+        printf '  "widevine_version": "%s",\n' "$wv_ver"
+        printf '  "channels": {\n'
+        first=1
+        for channel in stable beta developer; do
+            result_file="$work_dir/result-${channel}.txt"
+            IFS= read -r fname < "$result_file" || _die "Could not read build result for Opera $channel"
+            appimage="$script_root/$fname"
+            case "$fname" in
+                "Opera-Web-Browser-${channel}-"*"-${arch}.AppImage") ;;
+                *) _die "Unexpected AppImage filename for $channel: $fname" ;;
+            esac
+            version="${fname#"Opera-Web-Browser-${channel}-"}"
+            version="${version%"-${arch}.AppImage"}"
+            [ -n "$version" ] || _die "Could not parse version from $fname"
+            sha=$(sha256sum -- "$appimage" | awk '{print $1}')
+            size=$(wc -c < "$appimage" | tr -d ' ')
+            [ "$first" -eq 1 ] || printf ',\n'
+            printf '    "%s": {"version": "%s", "file": "%s", "sha256": "%s", "size": %s}' \
+                "$channel" "$version" "$fname" "$sha" "$size"
+            first=0
+        done
+        printf '\n  }\n}\n'
+    } > "$versions_tmp" || {
+        rm -f -- "$versions_tmp"
+        _die "Could not write versions.json"
+    }
+    mv "$versions_tmp" "$script_root/versions.json" || _die "Could not finalize versions.json"
 }

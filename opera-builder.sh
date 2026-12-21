@@ -432,6 +432,7 @@ EOF
     if [ -f "${output_path}.zsync" ]; then
         _safe_move "${output_path}.zsync" "$SCRIPT_ROOT"
     fi
+    printf '%s\n' "$appimage_name" > "$WORK_DIR/result-${channel}.txt" || _die "Could not record output for Opera $channel"
 }
 
 _build_channel stable  > "${WORK_DIR}/log-stable.txt"  2>&1 &
@@ -440,18 +441,6 @@ _build_channel beta    > "${WORK_DIR}/log-beta.txt"    2>&1 &
 pid_beta=$!
 _build_channel developer > "${WORK_DIR}/log-developer.txt" 2>&1 &
 pid_developer=$!
-
-# Her kanalın çıktısını canlı aktar, bitişini takip et
-_tail_log() {
-    local name="$1" pid="$2" logfile="$3"
-    while kill -0 "$pid" 2>/dev/null; do
-        tail -n +1 -f "$logfile" 2>/dev/null &
-        local tail_pid=$!
-        wait "$pid" 2>/dev/null
-        kill "$tail_pid" 2>/dev/null
-        break
-    done
-}
 
 failed=0
 for pair in "stable:$pid_stable" "beta:$pid_beta" "developer:$pid_developer"; do
@@ -469,38 +458,7 @@ done
 
 [ "$failed" -eq 0 ] || _die "One or more channel builds failed"
 
-# SHA256 özet dosyası
-sha256sum "$SCRIPT_ROOT"/*-"${APPIMAGE_ARCH}".AppImage > "$SCRIPT_ROOT/SHA256SUMS" \
-    && _log "SHA256SUMS written." || true
-
-# Makine tarafından okunabilir sürüm bilgisi
-{
-    printf '{\n'
-    printf '  "built_at": "%s",\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    printf '  "arch": "%s",\n' "$APPIMAGE_ARCH"
-    # Widevine sürümü önbellekten okunur
-    wv_ver=""
-    [ -f "$CACHE_DIR/widevine_version.txt" ] \
-        && wv_ver=$(cat "$CACHE_DIR/widevine_version.txt") || true
-    printf '  "widevine_version": "%s",\n' "$wv_ver"
-    first=1
-    printf '  "channels": {\n'
-    for appimage in "$SCRIPT_ROOT"/*-"${APPIMAGE_ARCH}".AppImage; do
-        [ -f "$appimage" ] || continue
-        fname=$(basename "$appimage")
-        # Opera-Web-Browser-<channel>-<version>-<arch>.AppImage
-        channel=$(printf '%s\n' "$fname" | sed -E 's/^Opera-Web-Browser-([^-]+)-.*/\1/')
-        version=$(printf '%s\n' "$fname" \
-            | sed -E "s/Opera-Web-Browser-[^-]+-(.+)-${APPIMAGE_ARCH}\\.AppImage/\\1/")
-        sha=$(sha256sum "$appimage" | awk '{print $1}')
-        size=$(wc -c < "$appimage" | tr -d ' ')
-        [ "$first" -eq 1 ] || printf ',\n'
-        printf '    "%s": {"version": "%s", "file": "%s", "sha256": "%s", "size": %s}' \
-            "$channel" "$version" "$fname" "$sha" "$size"
-        first=0
-    done
-    printf '\n  }\n}\n'
-} > "$SCRIPT_ROOT/versions.json" \
-    && _log "versions.json written." || true
-
+# Generate manifests from this run's exact outputs, excluding stale artifacts.
+_write_build_manifests "$SCRIPT_ROOT" "$WORK_DIR" "$APPIMAGE_ARCH" "$CACHE_DIR"
+_log "SHA256SUMS and versions.json written."
 _log "All Opera AppImages built successfully in $SCRIPT_ROOT"

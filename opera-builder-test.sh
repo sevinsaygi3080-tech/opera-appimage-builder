@@ -99,6 +99,27 @@ else
 fi
 rm -f "$digest_tmp"
 
+_log "=== manifest generation ==="
+manifest_root=$(mktemp -d)
+manifest_work=$(mktemp -d)
+manifest_cache=$(mktemp -d)
+for channel in stable beta developer; do
+    fname="Opera-Web-Browser-${channel}-9.8.7.6-${APPIMAGE_ARCH}.AppImage"
+    printf '%s\n' "$fname" > "$manifest_work/result-${channel}.txt"
+    printf 'test image for %s\n' "$channel" > "$manifest_root/$fname"
+done
+printf 'old build\n' > "$manifest_root/Opera-Web-Browser-stable-1.0.0.0-${APPIMAGE_ARCH}.AppImage"
+printf '4.5.6.7\n' > "$manifest_cache/widevine_version.txt"
+_write_build_manifests "$manifest_root" "$manifest_work" "$APPIMAGE_ARCH" "$manifest_cache"
+channel_count=$(jq '.channels | length' "$manifest_root/versions.json")
+_assert "yalnızca bu build'in üç kanalı yazıldı" "$channel_count" "3"
+stale_in_sums=$(grep -c '1.0.0.0' "$manifest_root/SHA256SUMS" || true)
+_assert "eski AppImage SHA256SUMS dışında kaldı" "$stale_in_sums" "0"
+stable_sha=$(jq -r '.channels.stable.sha256' "$manifest_root/versions.json")
+expected_sha=$(sha256sum "$manifest_root/Opera-Web-Browser-stable-9.8.7.6-${APPIMAGE_ARCH}.AppImage" | awk '{print $1}')
+_assert "versions.json özeti dosyayla eşleşti" "$stable_sha" "$expected_sha"
+rm -rf "$manifest_root" "$manifest_work" "$manifest_cache"
+
 # ---- SONUÇ ----
 printf '\n%d geçti, %d başarısız\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
