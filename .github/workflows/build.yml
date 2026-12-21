@@ -96,9 +96,9 @@ jobs:
               --retry 3 --retry-delay 2 --retry-all-errors \
               --connect-timeout 15 --max-time 60 \
               https://dl.google.com/linux/chrome/deb/pool/main/g/google-chrome-stable/) \
-              || { echo "Could not fetch Google Chrome package listing for $deb_arch." >&2; return 1; }
+              || { echo "::error title=Chrome package listing request failed::Could not fetch Google Chrome package listing for $deb_arch."; return 1; }
             version=$(chrome_version_from_listing "$listing" "$deb_arch")
-            [ -n "$version" ] || { echo "Could not determine latest Google Chrome package for $deb_arch." >&2; return 1; }
+            [ -n "$version" ] || { echo "::error title=Chrome package not found::No matching Chrome .deb link in package listing for $deb_arch."; return 1; }
             printf '%s\n' "$version"
           }
           release_asset_sha() {
