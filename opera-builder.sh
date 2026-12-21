@@ -176,14 +176,16 @@ if [ ! -s ./libwidevinecdm.so ]; then
         && [ "$WIDEVINE_CACHE_MAX_AGE_DAYS" -gt 0 ] \
         && _cache_is_fresh "$cached_widevine" "$WIDEVINE_CACHE_MAX_AGE_SECONDS"; then
         _log "Using fresh cached Widevine: $cached_widevine"
-        if [ -f "$CACHE_DIR/widevine_version.txt" ]; then
-            WIDEVINE_VERSION=$(cat "$CACHE_DIR/widevine_version.txt")
-            _log "Widevine version (cached): $WIDEVINE_VERSION"
+        cached_widevine_sha=$(sha256sum -- "$cached_widevine" | awk '{print $1}')
+        cache_provenance_file="$CACHE_DIR/widevine-provenance.json"
+        if [ -s "$cache_provenance_file" ] \
+            && cache_provenance=$(_widevine_cache_provenance "$cache_provenance_file" "$cached_widevine_sha"); then
+            IFS=$'\t' read -r WIDEVINE_VERSION CHROME_DEB_URL CHROME_DEB_VERSION CHROME_DEB_SHA256 \
+                <<< "$cache_provenance"
+            _log "Widevine version (cached): ${WIDEVINE_VERSION:-unknown}"
+        else
+            _warn "Widevine cache provenance is missing or does not match the cached binary."
         fi
-        [ -f "$CACHE_DIR/chrome_version.txt" ] \
-            && CHROME_DEB_VERSION=$(cat "$CACHE_DIR/chrome_version.txt") || true
-        [ -f "$CACHE_DIR/chrome_deb_sha256.txt" ] \
-            && CHROME_DEB_SHA256=$(cat "$CACHE_DIR/chrome_deb_sha256.txt") || true
         cp "$cached_widevine" ./libwidevinecdm.so || _die "Could not copy cached Widevine"
     else
         if [ -s "$cached_widevine" ]; then
@@ -202,8 +204,6 @@ if [ ! -s ./libwidevinecdm.so ]; then
         chrome_deb_sha256=$(sha256sum -- "$chrome_deb" | awk '{print $1}')
         CHROME_DEB_VERSION="$chrome_version"
         CHROME_DEB_SHA256="$chrome_deb_sha256"
-        printf '%s\n' "$CHROME_DEB_VERSION" > "$CACHE_DIR/chrome_version.txt" 2>/dev/null || true
-        printf '%s\n' "$CHROME_DEB_SHA256" > "$CACHE_DIR/chrome_deb_sha256.txt" 2>/dev/null || true
         _log "Validated Chrome $chrome_version package metadata (SHA-256: $chrome_deb_sha256)"
 
         dpkg-deb -x "$chrome_deb" "$extract_dir" || _die "Could not extract Chrome package"
@@ -222,16 +222,32 @@ if [ ! -s ./libwidevinecdm.so ]; then
             [ -n "$widevine_ver" ] \
                 && _log "Widevine version: $widevine_ver" \
                 || _warn "Widevine version could not be read from manifest.json"
-            # Önbelleğe sürümü de kaydet
-            printf '%s\n' "$widevine_ver" > "$CACHE_DIR/widevine_version.txt" 2>/dev/null || true
         else
             _warn "WidevineCdm/manifest.json not found; version unknown"
         fi
 
-        # Önbelleğe kaydet
-        _atomic_cache_copy "$widevine" "$cached_widevine" \
-            && _log "Widevine cached to $cached_widevine" \
-            || _warn "Could not update Widevine cache at $cached_widevine"
+        # Cache the binary first, then atomically publish provenance bound to its hash.
+        if _atomic_cache_copy "$widevine" "$cached_widevine"; then
+            cached_widevine_sha=$(sha256sum -- "$cached_widevine" | awk '{print $1}')
+            cache_provenance_tmp=$(mktemp "$CACHE_DIR/widevine-provenance.json.tmp.XXXXXX") || true
+            if [ -n "${cache_provenance_tmp:-}" ] \
+                && jq -n \
+                    --arg widevine_sha256 "$cached_widevine_sha" \
+                    --arg widevine_version "${WIDEVINE_VERSION:-unknown}" \
+                    --arg chrome_url "$CHROME_DEB_URL" \
+                    --arg chrome_version "$CHROME_DEB_VERSION" \
+                    --arg chrome_sha256 "$CHROME_DEB_SHA256" \
+                    '{widevine_sha256:$widevine_sha256,widevine_version:$widevine_version,chrome_deb:{url:$chrome_url,version:$chrome_version,sha256:$chrome_sha256}}' \
+                    > "$cache_provenance_tmp" \
+                && mv -f -- "$cache_provenance_tmp" "$CACHE_DIR/widevine-provenance.json"; then
+                _log "Widevine cached with matching provenance at $cached_widevine"
+            else
+                [ -z "${cache_provenance_tmp:-}" ] || rm -f -- "$cache_provenance_tmp"
+                _warn "Widevine cached, but its provenance record could not be updated."
+            fi
+        else
+            _warn "Could not update Widevine cache at $cached_widevine"
+        fi
     fi
 fi
 

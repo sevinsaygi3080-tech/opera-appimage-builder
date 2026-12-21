@@ -75,6 +75,16 @@ _require_sha256_or_opt_in() {
     esac
 }
 
+_widevine_cache_provenance() {
+    local metadata_file="$1"
+    local expected_widevine_sha="$2"
+    jq -er --arg sha256 "$expected_widevine_sha" '
+        select(.widevine_sha256 == $sha256)
+        | [(.widevine_version // ""), (.chrome_deb.url // ""), (.chrome_deb.version // ""), (.chrome_deb.sha256 // "")]
+        | @tsv
+    ' "$metadata_file"
+}
+
 _atomic_cache_copy() {
     # Publish a complete cache entry with same-filesystem rename so readers never
     # observe a partially copied shared cache file.

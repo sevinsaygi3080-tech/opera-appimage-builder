@@ -154,6 +154,21 @@ else
 fi
 rm -f "$widevine_cache_tmp"
 
+_log "=== Widevine cache provenance binding ==="
+cache_provenance_tmp=$(mktemp)
+cache_provenance_sha=$(printf 'cached Widevine bytes\n' | sha256sum | awk '{print $1}')
+jq -n --arg sha "$cache_provenance_sha" \
+    '{widevine_sha256:$sha,widevine_version:"4.5.6.7",chrome_deb:{url:"https://example.invalid/chrome.deb",version:"125.0.0.0",sha256:"abc"}}' \
+    > "$cache_provenance_tmp"
+cache_provenance=$(_widevine_cache_provenance "$cache_provenance_tmp" "$cache_provenance_sha")
+_assert "cache provenance digest eşleşince okunuyor" "$cache_provenance" $'4.5.6.7\thttps://example.invalid/chrome.deb\t125.0.0.0\tabc'
+if _widevine_cache_provenance "$cache_provenance_tmp" "$(printf '%064d' 0)" >/dev/null 2>&1; then
+    _assert "farklı Widevine digest'ine ait provenance reddediliyor" "accepted" "rejected"
+else
+    _assert "farklı Widevine digest'ine ait provenance reddediliyor" "rejected" "rejected"
+fi
+rm -f "$cache_provenance_tmp"
+
 _log "=== unverified FFmpeg opt-in policy ==="
 policy_digest=$(printf 'trusted digest test\n' | sha256sum | awk '{print $1}')
 if _require_sha256_or_opt_in "$policy_digest" 0 "test artifact"; then

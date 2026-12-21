@@ -42,7 +42,7 @@ Manifestteki `signature_verified` ve `sha256_verified` alanları, metadata/local
 
 ```bash
 bash opera-builder-test.sh
-# → 34 geçti, 0 başarısız
+# → 36 geçti, 0 başarısız
 ```
 
 `opera-builder-test.sh` indirme yapmayan birim testleridir ve üretim koduyla aynı yardımcı fonksiyonları `opera-builder-lib.sh` dosyasından yükler. CI ayrıca oluşturulan her AppImage'ı hedef mimari açısından doğrular ve FUSE gerektirmeyen extract-and-run modunda headless `--version` başlatma testi yapar (`opera-builder-smoke-test.sh`).
@@ -85,9 +85,11 @@ GitHub → Actions → Build Opera AppImages → Run workflow
 .cache/opera-builder/
 ├── x86_64/
 │   ├── libwidevinecdm.so   ← x86_64 Chrome'dan çıkarılır
+│   ├── widevine-provenance.json ← içerik hash'iyle eşleştirilmiş kaynak metadata'sı
 │   └── libffmpeg.so        ← x86_64 Opera ile uyumlu FFmpeg
 └── aarch64/
     ├── libwidevinecdm.so   ← ARM64 Chrome'dan çıkarılır
+    ├── widevine-provenance.json ← içerik hash'iyle eşleştirilmiş kaynak metadata'sı
     └── libffmpeg.so        ← ARM64 Opera ile uyumlu FFmpeg
 ```
 
