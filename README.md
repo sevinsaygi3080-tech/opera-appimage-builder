@@ -43,9 +43,12 @@ Manifestte `.deb` dosyasının bireysel imzası (`signature_verified:false`) ile
 ```bash
 bash opera-builder-test.sh
 # → 45 geçti, 0 başarısız
+
+# GPG/GPGV gerektirir; geçici anahtarla 5 kriptografik kontrol yapar
+bash opera-builder-apt-test.sh
 ```
 
-`opera-builder-test.sh` indirme yapmayan birim testleridir ve üretim koduyla aynı yardımcı fonksiyonları `opera-builder-lib.sh` dosyasından yükler. CI ayrıca oluşturulan her AppImage'ı hedef mimari açısından doğrular ve FUSE gerektirmeyen extract-and-run modunda headless `--version` başlatma testi yapar (`opera-builder-smoke-test.sh`).
+`opera-builder-test.sh` indirme yapmayan birim testleridir ve üretim koduyla aynı yardımcı fonksiyonları `opera-builder-lib.sh` dosyasından yükler. `opera-builder-apt-test.sh` CI'da geçici GPG anahtarı üretip imza, pinned fingerprint ve bozulmuş InRelease reddini kriptografik olarak sınar (5 kontrol). CI ayrıca oluşturulan her AppImage'ı hedef mimari açısından doğrular ve FUSE gerektirmeyen extract-and-run modunda headless `--version` başlatma testi yapar (`opera-builder-smoke-test.sh`).
 
 ## CI (GitHub Actions)
 
@@ -56,7 +59,7 @@ bash opera-builder-test.sh
 3. `opera-builder.sh` çalıştırır, testleri geçer.
 4. Mimariye özel release tag'ine AppImage + zsync + SHA256SUMS + versions.json yükler (`x86_64`: `continuous`, `aarch64`: `continuous-aarch64`).
 
-Workflow, Ubuntu 24.04 runner'larını ve kullanılan GitHub Actions'ları tam commit SHA'larıyla sabitler. `GITHUB_TOKEN` için varsayılan izin yalnızca `contents: read`; `contents: write` sadece release yayımlama işinde verilir.
+Build workflow'u, Ubuntu 24.04 runner'larını ve kullanılan GitHub Actions'ları tam commit SHA'larıyla sabitler. `GITHUB_TOKEN` için varsayılan izin yalnızca `contents: read`; `contents: write` sadece release yayımlama işinde verilir. Ayrı `tests.yml` workflow'u push ve pull request'lerde indirme/build yapmadan shell, helper ve imza testlerini çalıştırır.
 
 Manuel tetiklemek için:
 ```

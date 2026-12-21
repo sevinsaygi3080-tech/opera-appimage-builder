@@ -158,6 +158,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             curl dpkg binutils coreutils findutils jq gnupg gpgv gzip
 
+      - name: Signed APT metadata kriptografi testleri
+        run: bash opera-builder-apt-test.sh
+
       - name: AppImage'ları oluştur
         run: |
           chmod +x opera-builder.sh

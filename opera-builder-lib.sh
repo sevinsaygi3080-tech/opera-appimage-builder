@@ -75,6 +75,43 @@ _require_sha256_or_opt_in() {
     esac
 }
 
+_apt_primary_fingerprints() {
+    local armored_key="$1"
+    gpg --batch --no-options --show-keys --with-colons --fingerprint "$armored_key" \
+        | awk -F: '$1 == "pub" { primary = 1; next } $1 == "sub" { primary = 0; next } $1 == "fpr" && primary { print toupper($10) }'
+}
+
+_apt_key_fingerprint_matches() {
+    local armored_key="$1"
+    local expected_fingerprint="${2^^}"
+    local fingerprints
+
+    fingerprints=$(_apt_primary_fingerprints "$armored_key") || return 1
+    grep -Fxq "$expected_fingerprint" <<< "$fingerprints"
+}
+
+_verify_apt_inrelease_signature() {
+    local keyring="$1"
+    local inrelease="$2"
+    local expected_fingerprint="${3^^}"
+    local status
+
+    if ! status=$(gpgv --status-fd 1 --keyring "$keyring" "$inrelease" 2>&1); then
+        _err "$status"
+        _die "APT repository signature verification failed: $inrelease"
+        return 1
+    fi
+    if ! awk -v expected="$expected_fingerprint" '
+        $1 == "[GNUPG:]" && $2 == "VALIDSIG" && (toupper($3) == expected || toupper($NF) == expected) { valid = 1 }
+        END { exit !valid }
+    ' <<< "$status"; then
+        _err "$status"
+        _die "APT repository was not signed by the pinned key $expected_fingerprint: $inrelease"
+        return 1
+    fi
+    return 0
+}
+
 _release_index_entry() {
     local inrelease_file="$1"
     local index_path="$2"
