@@ -114,6 +114,11 @@ for appimage in "${appimages[@]}"; do
         --autoplay-policy=no-user-gesture-required --virtual-time-budget=15000 \
         --dump-dom "file://$fixture_dir/player.html" 2>&1); then
         printf 'Codec playback browser invocation failed: %s\n%s\n' "$appimage" "$output" >&2
+        error_message="Browser process failed for $appimage"
+        error_message=${error_message//'%'/'%25'}
+        error_message=${error_message//$'\r'/'%0D'}
+        error_message=${error_message//$'\n'/'%0A'}
+        echo "::error title=H.264/AAC codec test::$error_message"
         rm -rf -- "$test_home"
         exit 1
     fi
@@ -122,6 +127,11 @@ for appimage in "${appimages[@]}"; do
     if [ "$status" != PASS ]; then
         printf 'H.264/AAC playback failed for %s (DOM status: %s). Browser output:\n%s\n' \
             "$appimage" "${status:-missing}" "$output" >&2
+        error_message="$appimage: ${status:-missing}"
+        error_message=${error_message//'%'/'%25'}
+        error_message=${error_message//$'\r'/'%0D'}
+        error_message=${error_message//$'\n'/'%0A'}
+        echo "::error title=H.264/AAC codec test::$error_message"
         exit 1
     fi
     printf '[PASS] H.264 video and AAC audio decoded by %s\n' "$appimage"
