@@ -134,6 +134,34 @@ else
 fi
 rm -f "$invalid_elf"
 
+_log "=== verified FFmpeg ZIP member extraction ==="
+zip_fixture=$(mktemp --suffix=.zip)
+zip_output=$(mktemp)
+python3 - "$zip_fixture" <<'PY'
+import sys
+import zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as archive:
+    archive.writestr("libffmpeg.so", b"\x7fELF")
+PY
+if _extract_zip_member "$zip_fixture" libffmpeg.so "$zip_output"; then
+    extracted_magic=$(od -An -tx1 -N4 "$zip_output" | tr -d ' \n')
+    _assert "ZIP'ten beklenen FFmpeg dosyası çıkarıldı" "$extracted_magic" "7f454c46"
+else
+    _assert "ZIP'ten beklenen FFmpeg dosyası çıkarıldı" "fail" "7f454c46"
+fi
+python3 - "$zip_fixture" <<'PY'
+import sys
+import zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as archive:
+    archive.writestr("nested/libffmpeg.so", b"\x7fELF")
+PY
+if _extract_zip_member "$zip_fixture" libffmpeg.so "$zip_output" 2>/dev/null; then
+    _assert "ZIP'teki beklenmeyen yol reddedildi" "kabul" "ret"
+else
+    _assert "ZIP'teki beklenmeyen yol reddedildi" "ret" "ret"
+fi
+rm -f "$zip_fixture" "$zip_output"
+
 actual_arch="$APPIMAGE_ARCH"
 if [ "$APPIMAGE_ARCH" = x86_64 ]; then APPIMAGE_ARCH=aarch64; else APPIMAGE_ARCH=x86_64; fi
 if _verify_elf_arch /bin/bash 2>/dev/null; then
@@ -320,7 +348,8 @@ _write_build_manifests "$manifest_root" "$manifest_work" "$APPIMAGE_ARCH" "$mani
     https://example.invalid/libffmpeg.so "$policy_digest" "$policy_digest" \
     https://example.invalid/chrome.deb 125.0.0.0 "$policy_digest" \
     4.5.6.7 "$policy_digest" \
-    https://example.invalid/google-chrome/InRelease EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796 true
+    https://example.invalid/google-chrome/InRelease EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796 true \
+    "$policy_digest"
 channel_count=$(jq '.channels | length' "$manifest_root/versions.json")
 _assert "yalnızca bu build'in üç kanalı yazıldı" "$channel_count" "3"
 stale_in_sums=$(grep -c '1.0.0.0' "$manifest_root/SHA256SUMS" || true)
@@ -347,6 +376,8 @@ widevine_digest_status=$(jq -r '.build_inputs.widevine.sha256_verified' "$manife
 _assert "Widevine upstream checksum doğrulaması olmadığı belirtildi" "$widevine_digest_status" "false"
 ffmpeg_digest_status=$(jq -r '.build_inputs.ffmpeg.sha256_verified' "$manifest_root/versions.json")
 _assert "FFmpeg digest doğrulama durumu kaydedildi" "$ffmpeg_digest_status" "true"
+ffmpeg_source_digest=$(jq -r '.build_inputs.ffmpeg.source_sha256' "$manifest_root/versions.json")
+_assert "FFmpeg kaynak arşivi digest'i manifestte saklandı" "$ffmpeg_source_digest" "$policy_digest"
 manifest_bad_root=$(mktemp -d)
 manifest_bad_work=$(mktemp -d)
 for channel in stable beta developer; do

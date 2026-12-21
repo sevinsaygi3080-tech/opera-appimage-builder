@@ -6,12 +6,12 @@ Opera tarayıcısının üç kanalını (`stable`, `beta`, `developer`) resmi `.
 
 ```
 curl  dpkg-deb  dpkg  grep  sed  sort  find  gzip  gpg  gpgv
-basename  readlink  dd  od  awk  head  tail  readelf  jq  sha256sum
+basename  readlink  dd  od  awk  head  tail  readelf  jq  sha256sum  python3
 ```
 
 Debian/Ubuntu'da tek satır:
 ```bash
-sudo apt-get install -y curl dpkg binutils coreutils findutils jq gnupg gpgv gzip
+sudo apt-get install -y curl dpkg binutils coreutils findutils jq gnupg gpgv gzip python3
 ```
 
 ## Kullanım
@@ -42,7 +42,7 @@ Manifestte `.deb` dosyasının bireysel imzası (`signature_verified:false`) ile
 
 ```bash
 bash opera-builder-test.sh
-# → 52 geçti, 0 başarısız
+# → 55 geçti, 0 başarısız
 
 # GPG/GPGV gerektirir; geçici anahtarla 6 kriptografik kontrol yapar
 bash opera-builder-apt-test.sh
@@ -61,7 +61,7 @@ bash opera-builder-apt-test.sh
 
 Workflow'lar Ubuntu 24.04 runner'larını ve GitHub Actions'ların Node 24 kullanan sürümlerini tam commit SHA'larıyla sabitler. Release job'ı artifact indirdikten sonra `SHA256SUMS` ve `versions.json` içeriğini yeniden doğrular; yalnızca tam üç kanalı ve eşleşen AppImage dosyalarını yayımlar. `GITHUB_TOKEN` için varsayılan izin yalnızca `contents: read`; `contents: write` sadece release yayımlama işinde verilir. Ayrı `tests.yml` workflow'u push ve pull request'lerde indirme/build yapmadan shell, helper, release-artifact doğrulayıcı, workflow sürüm ayrıştırma ve imza testlerini çalıştırır.
 
-AArch64 FFmpeg için upstream otomatik asset mevcut olmadığından, ARM build'de workflow-dispatch `ffmpeg_url`/`ffmpeg_sha256` girdilerini veya Actions repository variables `LIBFFMPEG_AARCH64_URL`/`LIBFFMPEG_AARCH64_SHA256` değerlerini ayarlayın. Yanlış ELF mimarisi SHA doğrulamasından sonra ama önbelleğe yazılmadan önce reddedilir. Workflow girdileri sadece seçilen mimarideki bu build için kullanılır.
+AArch64 FFmpeg için NW.js prebuilt projesinin Linux ARM64 varlığı otomatik kullanılır; GitHub release SHA-256'sı doğrulanır ve Chromium major.minor.build dalı Chrome'un imzalı paket sürümüyle eşleşmelidir. İsteğe bağlı olarak workflow-dispatch `ffmpeg_url`/`ffmpeg_sha256` girdileri veya Actions repository variables `LIBFFMPEG_AARCH64_URL`/`LIBFFMPEG_AARCH64_SHA256` ile kaynağı geçersiz kılabilirsiniz. Özel URL doğrudan `libffmpeg.so` dosyasına işaret etmelidir. Yanlış ELF mimarisi SHA doğrulamasından sonra ama önbelleğe yazılmadan önce reddedilir. Workflow girdileri sadece seçilen mimarideki bu build için kullanılır.
 
 Manuel tetiklemek için:
 ```
@@ -78,13 +78,13 @@ GitHub → Actions → Build Opera AppImages → Run workflow
 | `OPERA_CACHE_DIR` | `./.cache/opera-builder` | Mimariye özel alt dizinleri olan Widevine ve FFmpeg önbellek kökü |
 | `WIDEVINE_CACHE_MAX_AGE_DAYS` | `30` | Widevine önbelleğinin yenilenme süresi; `0` her build'de yeniler |
 | `ALLOW_UNVERIFIED_WIDEVINE` | `0` | Önceden yerleştirilmiş ve imzalı Chrome provenance'ı bulunmayan Widevine dosyasını bilerek kabul etmek için `1` yap |
-| `LIBFFMPEG_URL` | (x86_64'te otomatik) | FFmpeg URL'sini elle geçersiz kıl; AArch64 için zorunlu |
-| `LIBFFMPEG_SHA256` | (x86_64'te GitHub API'den otomatik) | Özel FFmpeg URL'si için beklenen SHA-256 özeti; AArch64 için zorunlu |
+| `LIBFFMPEG_URL` | (otomatik) | FFmpeg URL'sini elle geçersiz kıl; AArch64 ZIP varlığı otomatik indirilip güvenli çıkarılır |
+| `LIBFFMPEG_SHA256` | (otomatik) | Özel doğrudan `.so` URL'si için beklenen SHA-256 özeti |
 | `ALLOW_UNVERIFIED_LIBFFMPEG` | `0` | Digest olmayan FFmpeg kaynağını bilerek kabul etmek için `1` yap |
 | `GITHUB_REPOSITORY_OWNER` | `ivan-hc` | zsync güncelleme URL'si için sahip adı |
 | `APPIMAGE_RELEASE_TAG` | Mimariye göre: `continuous` / `continuous-aarch64` | zsync güncelleme metadata'sının release tag'i; gerektiğinde elle geçersiz kılınabilir |
 
-Tüm indirmeler HTTPS ile sınırlandırılır; yönlendirmeler de HTTPS dışına çıkamaz. `appimagetool` ve otomatik GitHub FFmpeg indirmeleri GitHub Releases API'sindeki SHA-256 özetiyle doğrulanır. ModLabsCC'nin otomatik FFmpeg asset'i yalnızca Linux x86_64 içindir; AArch64 build'i için mimariye uygun özel URL ve SHA-256 gerekir. Özel `LIBFFMPEG_URL` kullanırken `LIBFFMPEG_SHA256` belirtin. Digest bulunmayan AUR fallback'i, özel URL veya önceden yerleştirilmiş FFmpeg varsayılan olarak build'i durdurur; yalnızca bilinçli olarak `ALLOW_UNVERIFIED_LIBFFMPEG=1` verilirse mimari kontrolüyle kabul edilir. Chrome ve Opera `.deb` paketleri için resmî APT `InRelease` imzası sabitlenmiş anahtar parmak izleriyle doğrulanır; imzalı `Packages.gz` index özeti kontrol edilir ve paketin SHA-256'sı index'teki değerle karşılaştırılır. Opera anahtarı `6C86BE214648376680CA957B11EE8C00B693A745`, Google anahtarı `EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796` olarak sabitlenmiştir; anahtar değişimi build'i fail-closed durdurur ve bilinçli fingerprint güncellemesi gerektirir. InRelease tarihi en fazla yedi günlük kabul edilir; varsa `Valid-Until` süresi de uygulanır. `.deb` dosyasının kendisi ayrı bir OpenPGP imzası taşımadığından manifest `signature_verified:false`, `repository_signature_verified:true` olarak ayrım yapar. `versions.json` ayrıca Release URL'sini ve doğrulanan anahtar parmak izini kaydeder. Widevine ayrıca bağımsız bir upstream checksum ile doğrulanmaz; fakat yeni indirilen Chrome paketi imzalı repository metadata'sına göre doğrulanır.
+Tüm indirmeler HTTPS ile sınırlandırılır; yönlendirmeler de HTTPS dışına çıkamaz. `appimagetool` ve otomatik GitHub FFmpeg indirmeleri GitHub Releases API'sindeki SHA-256 özetiyle doğrulanır. ModLabsCC'nin otomatik FFmpeg asset'i yalnızca Linux x86_64 içindir; AArch64 build'i NW.js'in eşleşen Chromium sürüm dallı, GitHub SHA-256 ile doğrulanan ARM64 asset'ini kullanır. Özel `LIBFFMPEG_URL` kullanırken `LIBFFMPEG_SHA256` belirtin. Digest bulunmayan AUR fallback'i, özel URL veya önceden yerleştirilmiş FFmpeg varsayılan olarak build'i durdurur; yalnızca bilinçli olarak `ALLOW_UNVERIFIED_LIBFFMPEG=1` verilirse mimari kontrolüyle kabul edilir. Chrome ve Opera `.deb` paketleri için resmî APT `InRelease` imzası sabitlenmiş anahtar parmak izleriyle doğrulanır; imzalı `Packages.gz` index özeti kontrol edilir ve paketin SHA-256'sı index'teki değerle karşılaştırılır. Opera anahtarı `6C86BE214648376680CA957B11EE8C00B693A745`, Google anahtarı `EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796` olarak sabitlenmiştir; anahtar değişimi build'i fail-closed durdurur ve bilinçli fingerprint güncellemesi gerektirir. InRelease tarihi en fazla yedi günlük kabul edilir; varsa `Valid-Until` süresi de uygulanır. `.deb` dosyasının kendisi ayrı bir OpenPGP imzası taşımadığından manifest `signature_verified:false`, `repository_signature_verified:true` olarak ayrım yapar. `versions.json` ayrıca Release URL'sini ve doğrulanan anahtar parmak izini kaydeder. Widevine ayrıca bağımsız bir upstream checksum ile doğrulanmaz; fakat yeni indirilen Chrome paketi imzalı repository metadata'sına göre doğrulanır.
 
 ## Önbellek
 

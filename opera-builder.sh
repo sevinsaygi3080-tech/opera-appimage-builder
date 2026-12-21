@@ -184,12 +184,19 @@ _verified_apt_package() {
 _github_release_asset() {
     local repository="$1"
     local asset_name="$2"
-    local release_json url digest
+    local release_tag="${3:-}"
+    local release_json url digest endpoint
 
+    if [ -n "$release_tag" ]; then
+        [[ "$release_tag" =~ ^[A-Za-z0-9._-]+$ ]] || return 1
+        endpoint="tags/$release_tag"
+    else
+        endpoint="latest"
+    fi
     release_json=$(curl -fsSL --proto '=https' --proto-redir '=https' \
         --retry 3 --retry-delay 2 --retry-all-errors \
         --connect-timeout 15 --max-time 60 \
-        "https://api.github.com/repos/${repository}/releases/latest") || return 1
+        "https://api.github.com/repos/${repository}/releases/${endpoint}") || return 1
     url=$(printf '%s' "$release_json" \
         | jq -er --arg name "$asset_name" \
             '[.assets[] | select(.name == $name)][0].browser_download_url // empty') || return 1
@@ -376,62 +383,82 @@ WIDEVINE_SHA256=$(sha256sum -- ./libwidevinecdm.so | awk '{print $1}')
 
 LIBFFMPEG_URL="${LIBFFMPEG_URL:-}"
 LIBFFMPEG_SHA256="${LIBFFMPEG_SHA256:-}"
+FFMPEG_SOURCE_SHA256="$LIBFFMPEG_SHA256"
+FFMPEG_DOWNLOAD_FORMAT=raw
 ALLOW_UNVERIFIED_LIBFFMPEG="${ALLOW_UNVERIFIED_LIBFFMPEG:-0}"
 
 if [ ! -s ./libffmpeg.so ]; then
     cached_ffmpeg="$CACHE_DIR/libffmpeg.so"
-    if [ "$APPIMAGE_ARCH" = aarch64 ] && [ -z "$LIBFFMPEG_URL" ]; then
-        if [ -s "$cached_ffmpeg" ] && [ -n "$LIBFFMPEG_SHA256" ] \
-            && _sha256_matches "$cached_ffmpeg" "$LIBFFMPEG_SHA256" \
-            && _elf_arch_matches "$cached_ffmpeg" aarch64; then
-            _log "Using configured digest and architecture-matched AArch64 FFmpeg cache."
-            _ffmpeg_cache_only=1
-        else
-            if [ -s "$cached_ffmpeg" ] && ! _elf_arch_matches "$cached_ffmpeg" aarch64; then
-                _warn "Discarding cached x86_64 or invalid FFmpeg from the AArch64 cache."
-                rm -f -- "$cached_ffmpeg"
+    if [ -z "$LIBFFMPEG_URL" ]; then
+        if [ "$APPIMAGE_ARCH" = aarch64 ]; then
+            nwjs_release_json=$(curl -fsSL --proto '=https' --proto-redir '=https' \
+                --retry 3 --retry-delay 2 --retry-all-errors \
+                --connect-timeout 15 --max-time 60 \
+                https://api.github.com/repos/nwjs-ffmpeg-prebuilt/nwjs-ffmpeg-prebuilt/releases/latest) \
+                || _die "Could not fetch the latest ARM64 FFmpeg metadata from the NW.js prebuilt releases."
+            nwjs_release_tag=$(printf '%s' "$nwjs_release_json" | jq -er '.tag_name') \
+                || _die "NW.js FFmpeg release is missing its tag."
+            [[ "$nwjs_release_tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+                || _die "Unexpected NW.js FFmpeg release tag: $nwjs_release_tag"
+            nwjs_chromium_version=$(printf '%s' "$nwjs_release_json" | jq -er '.body // ""' \
+                | sed -n 's/^Chromium \([0-9][0-9.]*\)$/\1/p' | head -n 1) \
+                || _die "NW.js FFmpeg release does not declare its Chromium version."
+            chrome_engine_version="${CHROME_DEB_VERSION%%-*}"
+            [[ "$chrome_engine_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ \
+                && "$nwjs_chromium_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+                || _die "Could not compare Chrome and NW.js Chromium versions."
+            if [ "${chrome_engine_version%.*}" != "${nwjs_chromium_version%.*}" ]; then
+                _die "NW.js FFmpeg Chromium branch $nwjs_chromium_version does not match Google Chrome $chrome_engine_version."
             fi
-            _die "No trusted AArch64 FFmpeg source configured. Set LIBFFMPEG_URL and LIBFFMPEG_SHA256; the automatic upstream asset is Linux x64 only."
-        fi
-    fi
-
-    if [ -z "${_ffmpeg_cache_only:-}" ] && [ -z "$LIBFFMPEG_URL" ]; then
-        if ffmpeg_metadata=$(_github_release_asset ModLabsCC/chromium-ffmpeg-prebuilt libffmpeg.so); then
-            release_ffmpeg_sha256=""
-            IFS=$'\t' read -r LIBFFMPEG_URL release_ffmpeg_sha256 <<< "$ffmpeg_metadata"
-            if [ -z "$LIBFFMPEG_SHA256" ]; then
-                LIBFFMPEG_SHA256="$release_ffmpeg_sha256"
-            fi
+            ffmpeg_asset="${nwjs_release_tag}-linux-arm64.zip"
+            ffmpeg_metadata=$(_github_release_asset nwjs-ffmpeg-prebuilt/nwjs-ffmpeg-prebuilt \
+                "$ffmpeg_asset" "$nwjs_release_tag") \
+                || _die "NW.js FFmpeg release has no verified ARM64 asset: $ffmpeg_asset"
+            IFS=$'\t' read -r LIBFFMPEG_URL FFMPEG_SOURCE_SHA256 <<< "$ffmpeg_metadata"
+            LIBFFMPEG_SHA256=""
+            FFMPEG_DOWNLOAD_FORMAT=zip
+            _log "Using NW.js FFmpeg $nwjs_release_tag (Chromium $nwjs_chromium_version) with release digest verification."
         else
-            if [ -s "$cached_ffmpeg" ]; then
-                _warn "Could not obtain the upstream FFmpeg digest; considering cached copy without cryptographic verification."
+            if ffmpeg_metadata=$(_github_release_asset ModLabsCC/chromium-ffmpeg-prebuilt libffmpeg.so); then
+                release_ffmpeg_sha256=""
+                IFS=$'\t' read -r LIBFFMPEG_URL release_ffmpeg_sha256 <<< "$ffmpeg_metadata"
+                if [ -z "$LIBFFMPEG_SHA256" ]; then
+                    LIBFFMPEG_SHA256="$release_ffmpeg_sha256"
+                fi
+                FFMPEG_SOURCE_SHA256="$LIBFFMPEG_SHA256"
             else
-                # Fallback: AUR SRCINFO. This source does not expose a GitHub asset digest.
-                for aurl in \
-                    "https://aur.archlinux.org/cgit/aur.git/plain/.SRCINFO?h=opera" \
-                    "https://aur.archlinux.org/cgit/aur.git/plain/.SRCINFO?h=opera-beta" \
-                    "https://aur.archlinux.org/cgit/aur.git/plain/.SRCINFO?h=opera-developer"; do
+                if [ -s "$cached_ffmpeg" ]; then
+                    _warn "Could not obtain the upstream FFmpeg digest; considering cached copy without cryptographic verification."
+                else
+                    # Fallback: AUR SRCINFO. This source does not expose a GitHub asset digest.
+                    for aurl in \
+                        "https://aur.archlinux.org/cgit/aur.git/plain/.SRCINFO?h=opera" \
+                        "https://aur.archlinux.org/cgit/aur.git/plain/.SRCINFO?h=opera-beta" \
+                        "https://aur.archlinux.org/cgit/aur.git/plain/.SRCINFO?h=opera-developer"; do
 
-                    srcinfo=$(curl -fsSL --proto '=https' --proto-redir '=https' \
-                        --retry 5 --retry-delay 2 --retry-all-errors \
-                        --connect-timeout 15 --max-time 300 "$aurl" 2>/dev/null) || continue
+                        srcinfo=$(curl -fsSL --proto '=https' --proto-redir '=https' \
+                            --retry 5 --retry-delay 2 --retry-all-errors \
+                            --connect-timeout 15 --max-time 300 "$aurl" 2>/dev/null) || continue
 
-                    LIBFFMPEG_URL=$(printf '%s\n' "$srcinfo" \
-                        | grep -Eo 'https?://[^ ]+libffmpeg\.so[^ ]*' \
-                        | head -n 1 || true)
+                        LIBFFMPEG_URL=$(printf '%s\n' "$srcinfo" \
+                            | grep -Eo 'https?://[^ ]+libffmpeg\.so[^ ]*' \
+                            | head -n 1 || true)
 
-                    if [ -n "$LIBFFMPEG_URL" ]; then
-                        _warn "Using AUR FFmpeg fallback; set LIBFFMPEG_SHA256 to enable digest verification."
-                        break
-                    fi
-                done
+                        if [ -n "$LIBFFMPEG_URL" ]; then
+                            _warn "Using AUR FFmpeg fallback; set LIBFFMPEG_SHA256 to enable digest verification."
+                            break
+                        fi
+                    done
+                fi
             fi
         fi
     fi
 
-    _require_sha256_or_opt_in "$LIBFFMPEG_SHA256" "$ALLOW_UNVERIFIED_LIBFFMPEG" "libffmpeg.so"
+    if [ "$FFMPEG_DOWNLOAD_FORMAT" != zip ]; then
+        _require_sha256_or_opt_in "$LIBFFMPEG_SHA256" "$ALLOW_UNVERIFIED_LIBFFMPEG" "libffmpeg.so"
+    fi
 
-    if [ -s "$cached_ffmpeg" ]; then
+    if [ -s "$cached_ffmpeg" ] && [ "$FFMPEG_DOWNLOAD_FORMAT" != zip ]; then
         if [ -n "$LIBFFMPEG_SHA256" ]; then
             if _sha256_matches "$cached_ffmpeg" "$LIBFFMPEG_SHA256" \
                 && _elf_arch_matches "$cached_ffmpeg" "$APPIMAGE_ARCH"; then
@@ -452,11 +479,20 @@ if [ ! -s ./libffmpeg.so ]; then
 
     if [ ! -s ./libffmpeg.so ]; then
         [ -n "$LIBFFMPEG_URL" ] || _die "Could not find libffmpeg.so URL. Set LIBFFMPEG_URL manually."
-        _download_file "$LIBFFMPEG_URL" "$WORK_DIR/libffmpeg.download"
-        if [ -n "$LIBFFMPEG_SHA256" ]; then
-            _verify_sha256 "$WORK_DIR/libffmpeg.download" "$LIBFFMPEG_SHA256"
+        if [ "$FFMPEG_DOWNLOAD_FORMAT" = zip ]; then
+            _download_file "$LIBFFMPEG_URL" "$WORK_DIR/libffmpeg.archive.zip"
+            _verify_sha256 "$WORK_DIR/libffmpeg.archive.zip" "$FFMPEG_SOURCE_SHA256"
+            _extract_zip_member "$WORK_DIR/libffmpeg.archive.zip" libffmpeg.so "$WORK_DIR/libffmpeg.download" \
+                || _die "NW.js FFmpeg archive did not contain a safe libffmpeg.so"
+            _verify_elf_arch "$WORK_DIR/libffmpeg.download"
+            LIBFFMPEG_SHA256=$(sha256sum -- "$WORK_DIR/libffmpeg.download" | awk '{print $1}')
+        else
+            _download_file "$LIBFFMPEG_URL" "$WORK_DIR/libffmpeg.download"
+            if [ -n "$LIBFFMPEG_SHA256" ]; then
+                _verify_sha256 "$WORK_DIR/libffmpeg.download" "$LIBFFMPEG_SHA256"
+            fi
+            _verify_elf_arch "$WORK_DIR/libffmpeg.download"
         fi
-        _verify_elf_arch "$WORK_DIR/libffmpeg.download"
         mv "$WORK_DIR/libffmpeg.download" ./libffmpeg.so \
             || _die "Could not install downloaded FFmpeg library"
         _atomic_cache_copy ./libffmpeg.so "$cached_ffmpeg" \
@@ -650,6 +686,7 @@ _write_build_manifests "$SCRIPT_ROOT" "$WORK_DIR" "$APPIMAGE_ARCH" "$CACHE_DIR" 
         "$LIBFFMPEG_URL" "$FFMPEG_ACTUAL_SHA256" "$LIBFFMPEG_SHA256" \
     "$CHROME_DEB_URL" "$CHROME_DEB_VERSION" "$CHROME_DEB_SHA256" \
     "$WIDEVINE_VERSION" "$WIDEVINE_SHA256" \
-    "$CHROME_DEB_RELEASE_URL" "$CHROME_DEB_KEY_FINGERPRINT" "$CHROME_DEB_REPO_VERIFIED"
+    "$CHROME_DEB_RELEASE_URL" "$CHROME_DEB_KEY_FINGERPRINT" "$CHROME_DEB_REPO_VERIFIED" \
+    "$FFMPEG_SOURCE_SHA256"
 _log "SHA256SUMS and versions.json written."
 _log "All Opera AppImages built successfully in $SCRIPT_ROOT"

@@ -26,6 +26,34 @@ _elf_arch_matches() {
     esac
 }
 
+_extract_zip_member() {
+    local archive="$1"
+    local member="$2"
+    local destination="$3"
+    python3 - "$archive" "$member" "$destination" <<'PY'
+import shutil
+import stat
+import sys
+import zipfile
+
+archive, member, destination = sys.argv[1:]
+try:
+    with zipfile.ZipFile(archive) as zf:
+        matches = [entry for entry in zf.infolist() if entry.filename == member]
+        if len(matches) != 1:
+            raise ValueError(f"expected exactly one {member!r} entry")
+        entry = matches[0]
+        mode = entry.external_attr >> 16
+        if stat.S_ISLNK(mode) or entry.is_dir() or entry.file_size <= 0 or entry.file_size > 64 * 1024 * 1024:
+            raise ValueError("archive member is not a plausible regular file")
+        with zf.open(entry) as source, open(destination, "wb") as target:
+            shutil.copyfileobj(source, target)
+except (OSError, ValueError, zipfile.BadZipFile, RuntimeError) as exc:
+    print(f"Could not safely extract {member}: {exc}", file=sys.stderr)
+    sys.exit(1)
+PY
+}
+
 _verify_elf_arch() {
     local file="$1"
     local machine
@@ -346,6 +374,7 @@ _write_build_manifests() {
     local chrome_release_url="${16:-}"
     local chrome_key_fingerprint="${17:-}"
     local chrome_repo_verified="${18:-false}"
+    local ffmpeg_source_sha="${19:-}"
     local channel result_file fname appimage version appimage_sha size
     local deb_version deb_sha deb_url deb_release_url deb_key_fingerprint sum_tmp versions_tmp first channel_json channels_json
     local ffmpeg_verified
@@ -376,6 +405,10 @@ _write_build_manifests() {
         ffmpeg_verified=true
     else
         ffmpeg_verified=false
+    fi
+    if [ -n "$ffmpeg_source_sha" ]; then
+        [[ "$ffmpeg_source_sha" =~ ^[[:xdigit:]]{64}$ ]] \
+            || _die "Invalid FFmpeg source archive SHA-256"
     fi
     [[ "$appimagetool_sha" =~ ^[[:xdigit:]]{64}$ ]] \
         || _die "Missing or invalid appimagetool SHA-256"
@@ -459,6 +492,7 @@ _write_build_manifests() {
         --arg ffmpeg_url "$ffmpeg_url" \
         --arg ffmpeg_actual_sha256 "$ffmpeg_actual_sha" \
         --arg ffmpeg_expected_sha256 "$ffmpeg_expected_sha" \
+        --arg ffmpeg_source_sha256 "$ffmpeg_source_sha" \
         --argjson ffmpeg_verified "$ffmpeg_verified" \
         --arg chrome_url "$chrome_url" \
         --arg chrome_release_url "$chrome_release_url" \
@@ -467,7 +501,7 @@ _write_build_manifests() {
         --arg chrome_sha256 "$chrome_sha" \
         --argjson chrome_repo_verified "$chrome_repo_verified" \
         --argjson channels "$channels_json" \
-        '{built_at:$built_at,arch:$arch,widevine_version:$widevine_version,channels:$channels,build_inputs:{appimagetool:{asset:$appimagetool_asset,url:$appimagetool_url,sha256:$appimagetool_sha256,sha256_verified:true},ffmpeg:{url:$ffmpeg_url,sha256:$ffmpeg_actual_sha256,expected_sha256:$ffmpeg_expected_sha256,sha256_verified:$ffmpeg_verified},chrome_deb:{package:"google-chrome-stable",architecture:(if $arch == "x86_64" then "amd64" else "arm64" end),version:$chrome_version,url:$chrome_url,release_url:$chrome_release_url,key_fingerprint:$chrome_key_fingerprint,sha256:$chrome_sha256,sha256_verified:$chrome_repo_verified,signature_verified:false,repository_signature_verified:$chrome_repo_verified},widevine:{version:$widevine_version,sha256:$widevine_sha256,sha256_verified:false,source_package:"google-chrome-stable",source_package_sha256:$chrome_sha256,source_repository_signature_verified:$chrome_repo_verified}}}' \
+        '{built_at:$built_at,arch:$arch,widevine_version:$widevine_version,channels:$channels,build_inputs:{appimagetool:{asset:$appimagetool_asset,url:$appimagetool_url,sha256:$appimagetool_sha256,sha256_verified:true},ffmpeg:{url:$ffmpeg_url,sha256:$ffmpeg_actual_sha256,expected_sha256:$ffmpeg_expected_sha256,source_sha256:$ffmpeg_source_sha256,sha256_verified:$ffmpeg_verified},chrome_deb:{package:"google-chrome-stable",architecture:(if $arch == "x86_64" then "amd64" else "arm64" end),version:$chrome_version,url:$chrome_url,release_url:$chrome_release_url,key_fingerprint:$chrome_key_fingerprint,sha256:$chrome_sha256,sha256_verified:$chrome_repo_verified,signature_verified:false,repository_signature_verified:$chrome_repo_verified},widevine:{version:$widevine_version,sha256:$widevine_sha256,sha256_verified:false,source_package:"google-chrome-stable",source_package_sha256:$chrome_sha256,source_repository_signature_verified:$chrome_repo_verified}}}' \
         > "$versions_tmp" || {
             rm -f -- "$versions_tmp"
             _die "Could not write versions.json"
