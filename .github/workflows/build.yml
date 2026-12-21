@@ -1,7 +1,6 @@
 name: Build Opera AppImages
 
 on:
-  # Opera yeni sürüm çıkardığında manuel tetikle
   workflow_dispatch:
     inputs:
       arch:
@@ -11,121 +10,147 @@ on:
         type: choice
         options: [x86_64, aarch64]
 
-  # Her gün 06:00 UTC'de yeni sürüm var mı diye kontrol et
+  # Her gün 06:00 UTC'de her iki mimari için yeni sürüm kontrolü yap
   schedule:
     - cron: "0 6 * * *"
 
 permissions:
-  contents: write   # release oluşturmak ve dosya yüklemek için
+  contents: write
 
-env:
-  ARCH: ${{ github.event.inputs.arch || 'x86_64' }}
-
-# Serialize per architecture so concurrent runs cannot delete/recreate the same release together.
+# Manual runs and schedules with the same dispatch default share a queue.
 concurrency:
   group: opera-appimage-${{ github.event.inputs.arch || 'x86_64' }}
   cancel-in-progress: false
 
 jobs:
-  # ── 1. Mevcut release sürümünü Opera sunucusundan kontrol et ──────────────
   check-version:
     runs-on: ubuntu-latest
     outputs:
-      stable_ver:    ${{ steps.ver.outputs.stable }}
-      beta_ver:      ${{ steps.ver.outputs.beta }}
-      developer_ver: ${{ steps.ver.outputs.developer }}
-      should_build:  ${{ steps.ver.outputs.should_build }}
+      x86_stable: ${{ steps.ver.outputs.x86_stable }}
+      x86_beta: ${{ steps.ver.outputs.x86_beta }}
+      x86_developer: ${{ steps.ver.outputs.x86_developer }}
+      x86_should_build: ${{ steps.ver.outputs.x86_should_build }}
+      arm_stable: ${{ steps.ver.outputs.arm_stable }}
+      arm_beta: ${{ steps.ver.outputs.arm_beta }}
+      arm_developer: ${{ steps.ver.outputs.arm_developer }}
+      arm_should_build: ${{ steps.ver.outputs.arm_should_build }}
+      should_build: ${{ steps.ver.outputs.should_build }}
     steps:
-      - name: Opera sürümlerini al
+      - name: Opera sürümlerini mimariye göre al
         id: ver
-        run: |
-          fetch_latest() {
-            local channel="$1"
-            curl -fsSL --retry 3 --max-time 30 \
-              "https://deb.opera.com/opera-${channel}/pool/non-free/o/opera-${channel}/" \
-            | grep -Eo 'href="opera-'"${channel}"'_[^"]+_amd64\.deb"' \
-            | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' \
-            | sort -V | tail -1
-          }
-          STABLE=$(fetch_latest stable)
-          BETA=$(fetch_latest beta)
-          DEV=$(fetch_latest developer)
-          echo "stable=$STABLE"    >> "$GITHUB_OUTPUT"
-          echo "beta=$BETA"        >> "$GITHUB_OUTPUT"
-          echo "developer=$DEV"    >> "$GITHUB_OUTPUT"
-          echo "Stable: $STABLE  Beta: $BETA  Developer: $DEV"
-
-          # Continuous release içindeki üç kanalın sürümünü karşılaştır.
-          EXISTING=$(gh release list --limit 10 --json tagName \
-            --jq '.[].tagName' 2>/dev/null || true)
-          if [ "$ARCH" = "aarch64" ]; then
-            TAG="continuous-aarch64"
-          else
-            TAG="continuous"
-          fi
-          SHOULD_BUILD=true
-          if echo "$EXISTING" | grep -qx "$TAG"; then
-            PREV_BODY=$(gh release view "$TAG" --json body --jq '.body' 2>/dev/null || true)
-            release_version() {
-              local channel="$1"
-              printf '%s\n' "$PREV_BODY" | awk -F'|' -v channel="$channel" '
-                {
-                  key = $2
-                  gsub(/^[[:space:]]+|[[:space:]]+$/, "", key)
-                  if (key == channel) {
-                    value = $3
-                    gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
-                    print value
-                    exit
-                  }
-                }'
-            }
-            PREV_STABLE=$(release_version stable)
-            PREV_BETA=$(release_version beta)
-            PREV_DEVELOPER=$(release_version developer)
-
-            # Önceki biçimdeki stable satırını da okuyarak bir defalık geçişi destekle.
-            if [ -z "$PREV_STABLE" ]; then
-              PREV_STABLE=$(printf '%s\n' "$PREV_BODY" \
-                | grep -Eo 'stable: [^ ]+' | head -1 | awk '{print $2}' || true)
-            fi
-
-            if [ "$PREV_STABLE" = "$STABLE" ] \
-              && [ "$PREV_BETA" = "$BETA" ] \
-              && [ "$PREV_DEVELOPER" = "$DEV" ]; then
-              SHOULD_BUILD=false
-            fi
-          fi
-          echo "should_build=$SHOULD_BUILD" >> "$GITHUB_OUTPUT"
-          if [ "$SHOULD_BUILD" = false ]; then
-            echo "Opera sürümleri değişmedi; build atlanıyor."
-          else
-            echo "En az bir Opera kanalında sürüm değişikliği var; build yapılacak."
-          fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
 
-  # ── 2. AppImage'ları oluştur ──────────────────────────────────────────────
+          fetch_latest() {
+            local channel="$1"
+            local deb_arch="$2"
+            local listing
+            listing=$(curl -fsSL --retry 3 --max-time 30 \
+              "https://deb.opera.com/opera-${channel}/pool/non-free/o/opera-${channel}/")
+            printf '%s\n' "$listing" \
+              | grep -Eo "href=\"opera-${channel}_[^\"]+_${deb_arch}\\.deb\"" \
+              | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' \
+              | sort -V | tail -1
+          }
+
+          release_version() {
+            local body="$1"
+            local channel="$2"
+            printf '%s\n' "$body" | awk -F'|' -v channel="$channel" '
+              {
+                key = $2
+                gsub(/^[[:space:]]+|[[:space:]]+$/, "", key)
+                if (key == channel) {
+                  value = $3
+                  gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
+                  print value
+                  exit
+                }
+              }'
+          }
+
+          should_build_arch() {
+            local tag="$1"
+            local stable="$2"
+            local beta="$3"
+            local developer="$4"
+            local existing body prev_stable prev_beta prev_developer
+
+            existing=$(gh release list --limit 20 --json tagName --jq '.[].tagName' 2>/dev/null || true)
+            if ! printf '%s\n' "$existing" | grep -qx "$tag"; then
+              echo true
+              return
+            fi
+
+            body=$(gh release view "$tag" --json body --jq '.body' 2>/dev/null || true)
+            prev_stable=$(release_version "$body" stable)
+            prev_beta=$(release_version "$body" beta)
+            prev_developer=$(release_version "$body" developer)
+            if [ -z "$prev_stable" ]; then
+              prev_stable=$(printf '%s\n' "$body" | grep -Eo 'stable: [^ ]+' | head -1 | awk '{print $2}' || true)
+            fi
+
+            if [ "$prev_stable" = "$stable" ] \
+              && [ "$prev_beta" = "$beta" ] \
+              && [ "$prev_developer" = "$developer" ]; then
+              echo false
+            else
+              echo true
+            fi
+          }
+
+          X86_STABLE=$(fetch_latest stable amd64)
+          X86_BETA=$(fetch_latest beta amd64)
+          X86_DEVELOPER=$(fetch_latest developer amd64)
+          ARM_STABLE=$(fetch_latest stable arm64)
+          ARM_BETA=$(fetch_latest beta arm64)
+          ARM_DEVELOPER=$(fetch_latest developer arm64)
+
+          X86_SHOULD_BUILD=$(should_build_arch continuous "$X86_STABLE" "$X86_BETA" "$X86_DEVELOPER")
+          ARM_SHOULD_BUILD=$(should_build_arch continuous-aarch64 "$ARM_STABLE" "$ARM_BETA" "$ARM_DEVELOPER")
+          SHOULD_BUILD=false
+          if [ "$X86_SHOULD_BUILD" = true ] || [ "$ARM_SHOULD_BUILD" = true ]; then
+            SHOULD_BUILD=true
+          fi
+
+          {
+            echo "x86_stable=$X86_STABLE"
+            echo "x86_beta=$X86_BETA"
+            echo "x86_developer=$X86_DEVELOPER"
+            echo "x86_should_build=$X86_SHOULD_BUILD"
+            echo "arm_stable=$ARM_STABLE"
+            echo "arm_beta=$ARM_BETA"
+            echo "arm_developer=$ARM_DEVELOPER"
+            echo "arm_should_build=$ARM_SHOULD_BUILD"
+            echo "should_build=$SHOULD_BUILD"
+          } >> "$GITHUB_OUTPUT"
+          echo "x86_64: stable=$X86_STABLE beta=$X86_BETA developer=$X86_DEVELOPER ($X86_SHOULD_BUILD)"
+          echo "aarch64: stable=$ARM_STABLE beta=$ARM_BETA developer=$ARM_DEVELOPER ($ARM_SHOULD_BUILD)"
+
   build:
     needs: check-version
     if: >
       needs.check-version.outputs.should_build == 'true' ||
       github.event_name == 'workflow_dispatch'
-    # `env` is not available in runs-on expressions; route from the dispatch input.
-    runs-on: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ github.event_name == 'schedule' && fromJSON('["x86_64","aarch64"]') || fromJSON(format('["{0}"]', github.event.inputs.arch || 'x86_64')) }}
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # Önbelleği geri yükle — Chrome (145 MB) ve FFmpeg yeniden indirilmez
       - name: Önbelleği geri yükle
         uses: actions/cache@v4
         with:
           path: .cache/opera-builder
-          key: opera-builder-cache-${{ env.ARCH }}-${{ needs.check-version.outputs.stable_ver }}
+          key: opera-builder-cache-${{ matrix.arch }}-${{ matrix.arch == 'aarch64' && needs.check-version.outputs.arm_stable || needs.check-version.outputs.x86_stable }}
           restore-keys: |
-            opera-builder-cache-${{ env.ARCH }}-
+            opera-builder-cache-${{ matrix.arch }}-
 
       - name: Bağımlılıkları yükle
         run: |
@@ -143,7 +168,7 @@ jobs:
           fi
           ARCH="$ARCH" APPIMAGE_RELEASE_TAG="$APPIMAGE_RELEASE_TAG" bash opera-builder.sh
         env:
-          ARCH: ${{ env.ARCH }}
+          ARCH: ${{ matrix.arch }}
           GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
 
       - name: Testleri çalıştır
@@ -156,13 +181,12 @@ jobs:
           cat versions.json
 
       - name: AppImage smoke testleri
-        run: ARCH="${{ env.ARCH }}" bash opera-builder-smoke-test.sh
+        run: ARCH="${{ matrix.arch }}" bash opera-builder-smoke-test.sh
 
-      # AppImage'ları artifact olarak sakla (release'e ek olarak)
       - name: Artifact yükle
         uses: actions/upload-artifact@v4
         with:
-          name: opera-appimages-${{ env.ARCH }}
+          name: opera-appimages-${{ matrix.arch }}
           path: |
             *.AppImage
             *.zsync
@@ -170,27 +194,46 @@ jobs:
             versions.json
           retention-days: 7
 
-  # ── 3. Mimariye özel release'e yükle ─────────────────────────────────────
   release:
     needs: [check-version, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ github.event_name == 'schedule' && fromJSON('["x86_64","aarch64"]') || fromJSON(format('["{0}"]', github.event.inputs.arch || 'x86_64')) }}
+    concurrency:
+      group: opera-appimage-release-${{ matrix.arch }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
-      - name: Artifact'ları indir
+      - name: Artifact'ı indir
         uses: actions/download-artifact@v4
         with:
-          name: opera-appimages-${{ env.ARCH }}
+          name: opera-appimages-${{ matrix.arch }}
 
-      - name: Release'i güncelle
+      - name: Mimariye özel release'i güncelle
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARCH: ${{ matrix.arch }}
+          X86_STABLE: ${{ needs.check-version.outputs.x86_stable }}
+          X86_BETA: ${{ needs.check-version.outputs.x86_beta }}
+          X86_DEVELOPER: ${{ needs.check-version.outputs.x86_developer }}
+          ARM_STABLE: ${{ needs.check-version.outputs.arm_stable }}
+          ARM_BETA: ${{ needs.check-version.outputs.arm_beta }}
+          ARM_DEVELOPER: ${{ needs.check-version.outputs.arm_developer }}
         run: |
-          STABLE="${{ needs.check-version.outputs.stable_ver }}"
-          BETA="${{ needs.check-version.outputs.beta_ver }}"
-          DEV="${{ needs.check-version.outputs.developer_ver }}"
+          set -euo pipefail
           if [ "$ARCH" = "aarch64" ]; then
             TAG="continuous-aarch64"
             ARCH_LABEL="aarch64 (arm64)"
+            STABLE="$ARM_STABLE"
+            BETA="$ARM_BETA"
+            DEV="$ARM_DEVELOPER"
           else
             TAG="continuous"
             ARCH_LABEL="x86_64 (amd64)"
+            STABLE="$X86_STABLE"
+            BETA="$X86_BETA"
+            DEV="$X86_DEVELOPER"
           fi
           DATE=$(date -u +"%Y-%m-%d %H:%M UTC")
           BODY="## Opera AppImages — $DATE
@@ -207,7 +250,6 @@ jobs:
           $(cat SHA256SUMS)
           \`\`\`"
 
-          # Her mimari kendi release tag'ini günceller; diğer mimarinin dosyaları korunur.
           gh release delete "$TAG" --yes 2>/dev/null || true
           gh release create "$TAG" \
             --title "Opera AppImages (latest, $ARCH_LABEL)" \
@@ -217,5 +259,3 @@ jobs:
             ./*.zsync \
             ./SHA256SUMS \
             ./versions.json
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

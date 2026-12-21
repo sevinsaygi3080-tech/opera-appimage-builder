@@ -47,10 +47,10 @@ bash opera-builder-test.sh
 
 ## CI (GitHub Actions)
 
-`.github/workflows/build.yml` her gün 06:00 UTC'de çalışır:
+`.github/workflows/build.yml` her gün 06:00 UTC'de x86_64 ve ARM64 sürümlerini kontrol eder; değişiklik bulunan sürümler için iki mimaride build başlatır:
 
-1. Opera sunucusundan sürüm kontrol eder — değişmediyse build atlanır.
-2. `.cache/opera-builder` önbelleğini geri yükler (Chrome 145 MB yeniden indirilmez).
+1. Her kanalın amd64 ve arm64 paket sürümünü ayrı ayrı kontrol eder — değişiklik yoksa zamanlanmış build atlanır.
+2. `.cache/opera-builder` önbelleğini mimariye göre geri yükler (Chrome 145 MB yeniden indirilmez).
 3. `opera-builder.sh` çalıştırır, testleri geçer.
 4. Mimariye özel release tag'ine AppImage + zsync + SHA256SUMS + versions.json yükler (`x86_64`: `continuous`, `aarch64`: `continuous-aarch64`).
 
