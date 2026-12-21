@@ -41,6 +41,12 @@ jobs:
       arm_should_build: ${{ steps.ver.outputs.arm_should_build }}
       should_build: ${{ steps.ver.outputs.should_build }}
     steps:
+      - name: Workflow yardımcılarını checkout et
+        if: github.event_name != 'workflow_dispatch' || inputs.publish
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
       - name: Opera sürümlerini mimariye göre al
         id: ver
         if: github.event_name != 'workflow_dispatch' || inputs.publish
@@ -48,6 +54,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          source .github/scripts/release-version.sh
 
           fetch_latest() {
             local channel="$1"
@@ -60,22 +67,6 @@ jobs:
               | grep -Eo "href=\"opera-${channel}_[^\"]+_${deb_arch}\\.deb\"" \
               | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' \
               | sort -V | tail -1
-          }
-
-          release_version() {
-            local body="$1"
-            local channel="$2"
-            awk -F'|' -v channel="$channel" '
-              {
-                key = $2
-                gsub(/^[[:space:]]+|[[:space:]]+$/, "", key)
-                if (key == channel) {
-                  value = $3
-                  gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
-                  print value
-                  exit
-                }
-              }' <<< "$body"
           }
 
           should_build_arch() {
