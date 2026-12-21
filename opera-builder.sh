@@ -74,6 +74,8 @@ _log()  { printf '[%s] [INFO]  %s\n' "$(date -u +%H:%M:%S)" "$*" >&2; }
 _warn() { printf '[%s] [WARN]  %s\n' "$(date -u +%H:%M:%S)" "$*" >&2; }
 _err()  { printf '[%s] [ERROR] %s\n' "$(date -u +%H:%M:%S)" "$*" >&2; }
 
+source "${SCRIPT_ROOT}/opera-builder-lib.sh"
+
 require_cmd() {
     command -v "$1" >/dev/null 2>&1 || _die "Required command not found: $1"
 }
@@ -125,23 +127,6 @@ _github_release_asset() {
     printf '%s\t%s\n' "$url" "${digest#sha256:}"
 }
 
-_sha256_matches() {
-    local file="$1"
-    local expected="${2#sha256:}"
-    local actual
-    expected="${expected,,}"
-    [[ "$expected" =~ ^[[:xdigit:]]{64}$ ]] || return 2
-    actual=$(sha256sum -- "$file" | awk '{print $1}') || return 2
-    [ "$actual" = "$expected" ]
-}
-
-_verify_sha256() {
-    local file="$1"
-    local expected="$2"
-    _sha256_matches "$file" "$expected" \
-        || _die "SHA-256 verification failed for $file"
-}
-
 shopt -s nullglob
 mkdir -p "$WORK_DIR" || _die "Cannot create working directory: $WORK_DIR"
 cd "$WORK_DIR" || _die "Cannot change to working directory: $WORK_DIR"
@@ -156,28 +141,6 @@ _cleanup() {
     fi
 }
 trap _cleanup EXIT
-
-_verify_elf() {
-    local file="$1"
-    # ELF magic byte kontrolü: ilk 4 byte \x7fELF olmalı
-    local magic
-    magic=$(dd if="$file" bs=4 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n') || true
-    [ "$magic" = "7f454c46" ] || _die "File does not look like a valid ELF binary: $file"
-}
-
-_verify_elf_arch() {
-    local file="$1"
-    local machine
-    _verify_elf "$file"
-    machine=$(LC_ALL=C readelf -h "$file" 2>/dev/null \
-        | sed -n 's/^[[:space:]]*Machine:[[:space:]]*//p' | head -n 1) \
-        || _die "Could not read ELF architecture: $file"
-
-    case "$APPIMAGE_ARCH:$machine" in
-        x86_64:*X86-64*|aarch64:*AArch64*) ;;
-        *) _die "Unexpected ELF architecture '$machine' for $APPIMAGE_ARCH: $file" ;;
-    esac
-}
 
 appimagetool_metadata=$(_github_release_asset pkgforge-dev/appimagetool "$APPIMAGETOOL_ASSET") \
     || _die "Could not resolve appimagetool release URL and SHA-256 digest"
@@ -319,85 +282,6 @@ elif [ -s ./libffmpeg.so ]; then
     _warn "libffmpeg.so has no expected SHA-256 digest; only ELF architecture will be checked."
 fi
 _verify_elf_arch ./libffmpeg.so
-
-_safe_move() {
-    # Farklı dosya sistemlerinde mv atomik değildir (#8).
-    # cp ile kopyala, bütünlük kontrolü yap, sonra kaynağı sil.
-    local src="$1"
-    local dst_dir="$2"
-    local dst="${dst_dir}/$(basename "$src")"
-    local tmp="${dst}.part"
-
-    cp -a "$src" "$tmp" || _die "Could not copy $(basename "$src") to $dst_dir"
-    [ -s "$tmp" ] || _die "Copied file is empty: $tmp"
-    mv "$tmp" "$dst" || _die "Could not finalize move to $dst"
-    rm -f "$src"
-}
-
-_ver_sort() {
-    # GNU sort -V varsa kullan, yoksa elle sürüm sıralaması yap
-    if sort --version 2>&1 | grep -q GNU; then
-        sort -V
-    else
-        # Sürüm numaralarını noktayla böl, sayısal sırala
-        awk '{
-            n = split($0, a, /[._-]/);
-            key = "";
-            for (i = 1; i <= n; i++) {
-                key = key sprintf("%010d", (a[i]+0));
-            }
-            print key, $0
-        }' | sort | awk '{print $NF}'
-    fi
-}
-
-_run_tests() {
-    local pass=0 fail=0 result
-
-    _assert() {
-        local desc="$1" result="$2" expect="$3"
-        if [ "$result" = "$expect" ]; then
-            _log "  PASS: $desc"
-            pass=$((pass + 1))
-        else
-            _err "  FAIL: $desc (got='$result' want='$expect')"
-            fail=$((fail + 1))
-        fi
-    }
-
-    _log "--- Running self-tests ---"
-
-    result=$(printf '1.10.0\n1.9.0\n1.2.0\n' | _ver_sort | tail -1)
-    _assert "_ver_sort: picks largest version" "$result" "1.10.0"
-
-    result=$(printf 'opera-stable_100.0.0_amd64.deb\nopera-stable_99.0.9999_amd64.deb\n' | _ver_sort | tail -1)
-    _assert "_ver_sort: opera 100 > 99" "$result" "opera-stable_100.0.0_amd64.deb"
-
-    local t_src t_dst
-    t_src=$(mktemp); t_dst=$(mktemp -d)
-    echo "test" > "$t_src"
-    _safe_move "$t_src" "$t_dst"
-    _assert "_safe_move: dst exists" "$([ -f "$t_dst/$(basename "$t_src")" ] && echo yes || echo no)" "yes"
-    _assert "_safe_move: src removed" "$([ -f "$t_src" ] && echo yes || echo no)" "no"
-    rm -rf "$t_dst"
-
-    local elf_tmp; elf_tmp=$(mktemp)
-    printf '\x7fELF\x00\x00' > "$elf_tmp"
-    _verify_elf "$elf_tmp" 2>/dev/null \
-        && _assert "_verify_elf: accepts ELF" "ok" "ok" \
-        || _assert "_verify_elf: accepts ELF" "fail" "ok"
-    rm -f "$elf_tmp"
-
-    local bad_tmp; bad_tmp=$(mktemp)
-    echo "not elf" > "$bad_tmp"
-    _verify_elf "$bad_tmp" 2>/dev/null \
-        && _assert "_verify_elf: rejects non-ELF" "fail" "fail" \
-        || _assert "_verify_elf: rejects non-ELF" "ok" "ok"
-    rm -f "$bad_tmp"
-
-    _log "--- Tests: $pass passed, $fail failed ---"
-    [ "$fail" -eq 0 ] || _die "Self-tests failed"
-}
 
 _build_channel() {
     local channel="$1"

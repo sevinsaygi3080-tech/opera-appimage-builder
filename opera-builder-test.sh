@@ -29,63 +29,7 @@ _assert() {
     fi
 }
 
-# --- _ver_sort (kaynak koddan kopyalandı) ---
-_ver_sort() {
-    if sort --version 2>&1 | grep -q GNU; then
-        sort -V
-    else
-        awk '{
-            n = split($0, a, /[._-]/);
-            key = "";
-            for (i = 1; i <= n; i++) {
-                key = key sprintf("%010d", (a[i]+0));
-            }
-            print key, $0
-        }' | sort | awk '{print $NF}'
-    fi
-}
-
-# --- _safe_move (kaynak koddan kopyalandı) ---
-_safe_move() {
-    local src="$1" dst_dir="$2"
-    local dst="${dst_dir}/$(basename "$src")"
-    local tmp="${dst}.part"
-    cp -a "$src" "$tmp" || _die "Could not copy $(basename "$src")"
-    [ -s "$tmp" ] || _die "Copied file is empty"
-    mv "$tmp" "$dst"    || _die "Could not finalize move"
-    rm -f "$src"
-}
-
-# --- _verify_elf (kaynak koddan kopyalandı) ---
-_verify_elf() {
-    local file="$1"
-    local magic
-    magic=$(dd if="$file" bs=4 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n') || true
-    [ "$magic" = "7f454c46" ] || _die "Not a valid ELF binary: $file"
-}
-
-_verify_elf_arch() {
-    local file="$1"
-    local machine
-    _verify_elf "$file"
-    machine=$(LC_ALL=C readelf -h "$file" 2>/dev/null \
-        | sed -n 's/^[[:space:]]*Machine:[[:space:]]*//p' | head -n 1) \
-        || _die "Could not read ELF architecture: $file"
-    case "$APPIMAGE_ARCH:$machine" in
-        x86_64:*X86-64*|aarch64:*AArch64*) ;;
-        *) _die "Unexpected ELF architecture '$machine' for $APPIMAGE_ARCH: $file" ;;
-    esac
-}
-
-_sha256_matches() {
-    local file="$1"
-    local expected="${2#sha256:}"
-    local actual
-    expected="${expected,,}"
-    [[ "$expected" =~ ^[[:xdigit:]]{64}$ ]] || return 2
-    actual=$(sha256sum -- "$file" | awk '{print $1}') || return 2
-    [ "$actual" = "$expected" ]
-}
+. "$SCRIPT_DIR/opera-builder-lib.sh"
 
 # ---- TESTLER ----
 
