@@ -176,7 +176,8 @@ if [ ! -s ./libwidevinecdm.so ]; then
         && [ "$WIDEVINE_CACHE_MAX_AGE_DAYS" -gt 0 ] \
         && _cache_is_fresh "$cached_widevine" "$WIDEVINE_CACHE_MAX_AGE_SECONDS"; then
         _log "Using fresh cached Widevine: $cached_widevine"
-        cached_widevine_sha=$(sha256sum -- "$cached_widevine" | awk '{print $1}')
+        cp "$cached_widevine" ./libwidevinecdm.so || _die "Could not copy cached Widevine"
+        cached_widevine_sha=$(sha256sum -- ./libwidevinecdm.so | awk '{print $1}')
         cache_provenance_file="$CACHE_DIR/widevine-provenance.json"
         if [ -s "$cache_provenance_file" ] \
             && cache_provenance=$(_widevine_cache_provenance "$cache_provenance_file" "$cached_widevine_sha"); then
@@ -186,7 +187,6 @@ if [ ! -s ./libwidevinecdm.so ]; then
         else
             _warn "Widevine cache provenance is missing or does not match the cached binary."
         fi
-        cp "$cached_widevine" ./libwidevinecdm.so || _die "Could not copy cached Widevine"
     else
         if [ -s "$cached_widevine" ]; then
             _warn "Cached Widevine is expired (maximum age: ${WIDEVINE_CACHE_MAX_AGE_DAYS} days); refreshing it."
@@ -226,9 +226,11 @@ if [ ! -s ./libwidevinecdm.so ]; then
             _warn "WidevineCdm/manifest.json not found; version unknown"
         fi
 
-        # Cache the binary first, then atomically publish provenance bound to its hash.
+        # Bind provenance to this exact source file, never a cache path that another
+        # concurrent build may replace between the copy and the hash operation.
+        source_widevine_sha=$(sha256sum -- "$widevine" | awk '{print $1}')
         if _atomic_cache_copy "$widevine" "$cached_widevine"; then
-            cached_widevine_sha=$(sha256sum -- "$cached_widevine" | awk '{print $1}')
+            cached_widevine_sha="$source_widevine_sha"
             cache_provenance_tmp=$(mktemp "$CACHE_DIR/widevine-provenance.json.tmp.XXXXXX") || true
             if [ -n "${cache_provenance_tmp:-}" ] \
                 && jq -n \
