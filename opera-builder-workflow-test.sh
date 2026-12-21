@@ -62,6 +62,26 @@ assert_equal 'Chrome security package version change triggers a build' \
     "$(chrome_package_changed 145.0.7600.0-1 144.0.7540.0-1)" true
 assert_equal 'missing prior Chrome version triggers a build' \
     "$(chrome_package_changed 144.0.7540.0-1 '')" true
+assert_equal 'manual x86_64 cache inputs map to x86 outputs' \
+    "$(cache_version_outputs_for_arch x86_64 123.4.5.6 144.0.7540.0-1)" $'x86_stable=123.4.5.6\nx86_chrome=144.0.7540.0-1'
+assert_equal 'manual AArch64 cache inputs map to ARM outputs' \
+    "$(cache_version_outputs_for_arch aarch64 123.4.5.6 145.0.7600.0-1)" $'arm_stable=123.4.5.6\narm_chrome=145.0.7600.0-1'
+if cache_version_outputs_for_arch s390x 123.4.5.6 144.0.7540.0-1 >/dev/null 2>&1; then
+    printf '[FAIL] unsupported manual cache architecture rejected\n' >&2
+    exit 1
+fi
+printf '[PASS] unsupported manual cache architecture rejected\n'
+workflow_file="$SCRIPT_DIR/.github/workflows/build.yml"
+if grep -Fq 'if: github.event_name != '\''workflow_dispatch'\'' || inputs.publish' "$workflow_file"; then
+    printf '[FAIL] no-publish cache version discovery remains skipped\n' >&2
+    exit 1
+fi
+printf '[PASS] no-publish version discovery is not skipped\n'
+grep -Fq 'if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$DISPATCH_PUBLISH" = false ]; then' "$workflow_file" \
+    || { printf '[FAIL] no-publish cache discovery branch is missing\n' >&2; exit 1; }
+grep -Fq 'cache_version_outputs_for_arch "$DISPATCH_ARCH" "$cache_stable" "$cache_chrome"' "$workflow_file" \
+    || { printf '[FAIL] no-publish cache version outputs are not mapped by architecture\n' >&2; exit 1; }
+printf '[PASS] no-publish cache discovery uses architecture-specific versions\n'
 assert_equal 'available channel version change triggers a build' \
     "$(release_inputs_changed 123.4.5.7 '' 125.6.7.8 "$ffmpeg_old" 123.4.5.6 124.5.6.7 125.6.7.8 "$ffmpeg_old")" true
 assert_equal 'missing channel is ignored when other channels are unchanged' \

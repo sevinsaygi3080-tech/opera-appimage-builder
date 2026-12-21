@@ -39,6 +39,23 @@ chrome_package_changed() {
     fi
 }
 
+# Emit only the selected architecture's cache-version outputs for manual
+# no-publish builds, which don't need the full release comparison.
+cache_version_outputs_for_arch() {
+    local arch="$1" stable="$2" chrome="$3"
+    case "$arch" in
+        x86_64)
+            printf 'x86_stable=%s\nx86_chrome=%s\n' "$stable" "$chrome"
+            ;;
+        aarch64)
+            printf 'arm_stable=%s\narm_chrome=%s\n' "$stable" "$chrome"
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
 # Print true when an available channel version or the trusted FFmpeg source
 # digest differs from the last published build for this architecture.
 release_inputs_changed() {

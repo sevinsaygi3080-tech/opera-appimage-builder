@@ -58,17 +58,16 @@ jobs:
       build_arches: ${{ steps.ver.outputs.build_arches }}
     steps:
       - name: Workflow yardımcılarını checkout et
-        if: github.event_name != 'workflow_dispatch' || inputs.publish
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
       - name: Opera ve Chrome sürümlerini mimariye göre al
         id: ver
-        if: github.event_name != 'workflow_dispatch' || inputs.publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DISPATCH_ARCH: ${{ inputs.arch }}
+          DISPATCH_PUBLISH: ${{ inputs.publish }}
           DISPATCH_FFMPEG_URL: ${{ inputs.ffmpeg_url }}
           DISPATCH_FFMPEG_SHA256: ${{ inputs.ffmpeg_sha256 }}
           ARM_FFMPEG_URL: ${{ vars.LIBFFMPEG_AARCH64_URL }}
@@ -167,6 +166,28 @@ jobs:
             release_inputs_changed "$stable" "$beta" "$developer" "$ffmpeg_sha" \
               "$prev_stable" "$prev_beta" "$prev_developer" "$previous_ffmpeg_sha"
           }
+
+          # No-publish builds still need the same versioned cache namespace as
+          # release builds, but do not need release comparisons or FFmpeg lookup.
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$DISPATCH_PUBLISH" = false ]; then
+            case "$DISPATCH_ARCH" in
+              x86_64)
+                cache_stable=$(fetch_latest stable amd64)
+                cache_chrome=$(fetch_latest_chrome amd64)
+                ;;
+              aarch64)
+                cache_stable=$(fetch_latest stable arm64)
+                cache_chrome=$(fetch_latest_chrome arm64)
+                ;;
+              *)
+                echo "Unsupported dispatch architecture: $DISPATCH_ARCH" >&2
+                exit 1
+                ;;
+            esac
+            cache_version_outputs_for_arch "$DISPATCH_ARCH" "$cache_stable" "$cache_chrome" >> "$GITHUB_OUTPUT"
+            echo "$DISPATCH_ARCH no-publish cache inputs: stable=$cache_stable chrome=$cache_chrome"
+            exit 0
+          fi
 
           X86_STABLE=$(fetch_latest stable amd64)
           X86_BETA=$(fetch_latest beta amd64)
