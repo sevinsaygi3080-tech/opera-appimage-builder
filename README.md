@@ -65,6 +65,7 @@ Manuel tetiklemek için:
 ```
 GitHub → Actions → Build Opera AppImages → Run workflow
 ```
+`publish=false` seçilirse gerçek build, checksum, artifact ve smoke testleri çalışır; release güncellenmez. Artifact'lar 7 gün workflow run'ında saklanır. Varsayılan `publish=true` mevcut manuel yayın davranışını korur.
 
 ## Ortam Değişkenleri
 

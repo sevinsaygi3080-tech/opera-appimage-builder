@@ -9,6 +9,11 @@ on:
         default: "x86_64"
         type: choice
         options: [x86_64, aarch64]
+      publish:
+        description: "Build çıktısını GitHub release'ine yayımla (false: yalnızca build ve test)"
+        required: true
+        default: true
+        type: boolean
 
   # Her gün 06:00 UTC'de her iki mimari için yeni sürüm kontrolü yap
   schedule:
@@ -200,6 +205,8 @@ jobs:
 
   release:
     needs: [check-version, build]
+    if: >-
+      github.event_name == 'schedule' || inputs.publish
     strategy:
       fail-fast: false
       matrix:
