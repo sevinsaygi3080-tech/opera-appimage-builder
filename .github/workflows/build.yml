@@ -231,7 +231,7 @@ jobs:
             *.zsync
             SHA256SUMS
             versions.json
-          retention-days: 7
+          retention-days: 1
 
   release:
     needs: [check-version, build]
@@ -246,6 +246,7 @@ jobs:
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     permissions:
+      actions: write
       contents: write
     steps:
       - name: Doğrulama aracını checkout et
@@ -337,3 +338,19 @@ jobs:
               ./SHA256SUMS \
               ./versions.json
           fi
+
+      - name: Başarıyla yayımlanan geçici artifact'ı sil
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARTIFACT_NAME: opera-appimages-${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          artifact_id=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" \
+            --jq ".artifacts[] | select(.name == env.ARTIFACT_NAME) | .id" | head -n 1)
+          if [ -z "$artifact_id" ]; then
+            echo "No transferred workflow artifact found for ${ARTIFACT_NAME}; nothing to delete."
+            exit 0
+          fi
+          gh api --method DELETE "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}" \
+            || { echo "Warning: could not delete temporary artifact ${ARTIFACT_NAME}; it expires after one day." >&2; }
