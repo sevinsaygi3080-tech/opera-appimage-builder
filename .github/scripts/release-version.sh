@@ -18,25 +18,6 @@ release_version() {
     ' <<< "$body"
 }
 
-# Extract the newest Chrome stable version for an architecture from an APT
-# Packages index. The builder independently verifies its package via signed APT metadata.
-chrome_version_from_packages() {
-    local deb_arch="$1"
-    awk -v wanted_arch="$deb_arch" '
-        BEGIN { RS = ""; FS = "\n" }
-        {
-            package = version = architecture = ""
-            for (i = 1; i <= NF; i++) {
-                if ($i ~ /^Package: /) package = substr($i, 10)
-                else if ($i ~ /^Version: /) version = substr($i, 10)
-                else if ($i ~ /^Architecture: /) architecture = substr($i, 15)
-            }
-            if (package == "google-chrome-stable" && architecture == wanted_arch && version != "")
-                print version
-        }
-    ' | sort -V | tail -1
-}
-
 # Print true when the signed Chrome package version changed since a build.
 # An empty previous value means this input has never been recorded.
 chrome_package_changed() {

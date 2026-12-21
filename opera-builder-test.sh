@@ -240,9 +240,31 @@ Architecture: arm64
 Version: 99.0-1
 Filename: pool/main/e/example-browser_arm64.deb
 SHA256: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+
+Package: google-chrome-stable
+Architecture: amd64
+Version: 143.0.7499.192-1
+Filename: pool/main/g/google-chrome-stable/old-amd64.deb
+SHA256: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+
+Package: google-chrome-stable
+Architecture: amd64
+Version: 144.0.7540.0-1
+Filename: pool/main/g/google-chrome-stable/new-amd64.deb
+SHA256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+
+Package: google-chrome-stable
+Architecture: arm64
+Version: 145.0.7600.0-1
+Filename: pool/main/g/google-chrome-stable/new-arm64.deb
+SHA256: ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
 EOF
 latest_apt_package=$(_apt_latest_package "$apt_fixture/Packages" example-browser amd64)
 _assert "signed index'ten doğru mimarinin en yeni sürümü seçildi" "$latest_apt_package" $'1:2.10-1\tpool/main/e/example-browser_amd64.deb\t'"$(printf 'a%.0s' {1..64})"
+chrome_x86_package=$(_apt_latest_package "$apt_fixture/Packages" google-chrome-stable amd64)
+_assert "Chrome APT index'i x86_64 paketini seçiyor" "$chrome_x86_package" $'144.0.7540.0-1\tpool/main/g/google-chrome-stable/new-amd64.deb\t'"$(printf 'e%.0s' {1..64})"
+chrome_arm_package=$(_apt_latest_package "$apt_fixture/Packages" google-chrome-stable arm64)
+_assert "Chrome APT index'i AArch64 paketini seçiyor" "$chrome_arm_package" $'145.0.7600.0-1\tpool/main/g/google-chrome-stable/new-arm64.deb\t'"$(printf 'f%.0s' {1..64})"
 rm -rf "$apt_fixture"
 
 _log "=== Widevine cache TTL ==="

@@ -42,7 +42,7 @@ Manifestte `.deb` dosyasının bireysel imzası (`signature_verified:false`) ile
 
 ```bash
 bash opera-builder-test.sh
-# → 66 geçti, 0 başarısız
+# → 68 geçti, 0 başarısız
 
 # GPG/GPGV gerektirir; geçici anahtarla 6 kriptografik kontrol yapar
 bash opera-builder-apt-test.sh
@@ -54,7 +54,7 @@ bash opera-builder-apt-test.sh
 
 `.github/workflows/build.yml` her gün 06:00 UTC'de x86_64 ve ARM64 sürümlerini kontrol eder; değişiklik bulunan sürümler için iki mimaride build başlatır:
 
-1. Her Opera kanalının amd64/arm64 sürümünü, Google Chrome stable paket sürümünü ve her mimarinin FFmpeg release SHA-256 özetini izler. Opera, Chrome veya FFmpeg girdisi değişince ilgili mimari rebuild edilir; değişiklik yoksa zamanlanmış build atlanır. Build sırasında Chrome .deb sürümü ve hash'i imzalı Google APT metadata'sından doğrulanır.
+1. Her Opera kanalının amd64/arm64 sürümünü, Google Chrome stable paket sürümünü ve her mimarinin FFmpeg release SHA-256 özetini izler. Opera, Chrome veya FFmpeg girdisi değişince ilgili mimari rebuild edilir; değişiklik yoksa zamanlanmış build atlanır. Chrome sürümü build kararı için imzalı Google APT metadata'sından alınır; build sırasında indirilen .deb'in sürümü ve SHA-256 özeti aynı imzalı metadata ile doğrulanır.
 2. `.cache/opera-builder` önbelleğini mimari, Opera stable ve Chrome sürümüne göre geri yükler. Widevine cache'i yalnızca en son imzalı Chrome paketinin hem sürümü hem SHA-256'sı ile eşleşiyorsa kullanılır; Chrome güvenlik güncellemesi geldiğinde 30 günlük TTL beklenmeden yenilenir.
 3. `opera-builder.sh` çalıştırır, testleri geçer.
 4. Mimariye özel release tag'ine AppImage + zsync + SHA256SUMS + versions.json yükler (`x86_64`: `continuous`, `aarch64`: `continuous-aarch64`).

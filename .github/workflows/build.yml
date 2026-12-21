@@ -66,6 +66,9 @@ jobs:
         id: ver
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GOOGLE_KEY_URL: https://dl.google.com/linux/linux_signing_key.pub
+          GOOGLE_KEY_FINGERPRINT: EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796
+          CHROME_DEB_REPO_URL: https://dl.google.com/linux/chrome/deb
           DISPATCH_ARCH: ${{ inputs.arch }}
           DISPATCH_PUBLISH: ${{ inputs.publish }}
           DISPATCH_FFMPEG_URL: ${{ inputs.ffmpeg_url }}
@@ -74,7 +77,12 @@ jobs:
           ARM_FFMPEG_SHA256: ${{ vars.LIBFFMPEG_AARCH64_SHA256 }}
         run: |
           set -euo pipefail
+          APPIMAGE_ARCH=x86_64
+          _die() { echo "::error title=APT metadata verification failed::$*" >&2; exit 1; }
+          _log() { echo "[INFO] $*" >&2; }
+          _err() { echo "[ERROR] $*" >&2; }
           source .github/scripts/release-version.sh
+          source opera-builder-lib.sh
 
           fetch_latest() {
             local channel="$1"
@@ -91,14 +99,14 @@ jobs:
 
           fetch_latest_chrome() {
             local deb_arch="$1"
-            local version
-            version=$(curl -fsSL --proto '=https' --proto-redir '=https' \
-              --retry 3 --retry-delay 2 --retry-all-errors \
-              --connect-timeout 15 --max-time 60 \
-              "https://dl.google.com/linux/chrome/deb/dists/stable/main/binary-${deb_arch}/Packages.gz" \
-              | gzip -dc | chrome_version_from_packages "$deb_arch") \
-              || { echo "::error title=Chrome package index failed::Could not read Google Chrome APT index for $deb_arch." >&2; return 1; }
-            [ -n "$version" ] || { echo "::error title=Chrome package not found::No stable Chrome package for $deb_arch in APT index." >&2; return 1; }
+            local metadata_dir="$RUNNER_TEMP/google-apt-metadata-${deb_arch}"
+            local metadata version
+            metadata=$(_verified_apt_package "$CHROME_DEB_REPO_URL" stable main \
+              google-chrome-stable "$deb_arch" "$metadata_dir" \
+              "$GOOGLE_APT_KEYRING" "$GOOGLE_KEY_FINGERPRINT") \
+              || { echo "::error title=Chrome APT verification failed::Could not resolve signed Chrome package metadata for $deb_arch." >&2; return 1; }
+            IFS=$'\t' read -r version _ <<< "$metadata"
+            [ -n "$version" ] || { echo "::error title=Chrome package version missing::Signed APT metadata had no Chrome version for $deb_arch." >&2; return 1; }
             printf '%s\n' "$version"
           }
           release_asset_sha() {
@@ -167,6 +175,9 @@ jobs:
             release_inputs_changed "$stable" "$beta" "$developer" "$ffmpeg_sha" \
               "$prev_stable" "$prev_beta" "$prev_developer" "$previous_ffmpeg_sha"
           }
+
+          GOOGLE_APT_KEYRING=$(_prepare_apt_key "$GOOGLE_KEY_URL" "$GOOGLE_KEY_FINGERPRINT" \
+            "$RUNNER_TEMP/google-apt-key-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}")
 
           # No-publish builds still need the same versioned cache namespace as
           # release builds, but do not need release comparisons or FFmpeg lookup.

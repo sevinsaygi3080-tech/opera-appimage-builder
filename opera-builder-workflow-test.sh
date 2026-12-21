@@ -37,35 +37,6 @@ done
 assert_equal 'large release notes parse safely with pipefail enabled' \
     "$(release_version "$large_body" stable)" '123.4.5.6'
 
-chrome_packages=$(cat <<'EOF'
-Package: google-chrome-stable
-Version: 143.0.7499.192-1
-Architecture: amd64
-Filename: pool/main/g/google-chrome-stable/old-amd64.deb
-
-Package: google-chrome-stable
-Version: 144.0.7540.0-1
-Architecture: amd64
-Filename: pool/main/g/google-chrome-stable/new-amd64.deb
-
-Package: google-chrome-stable
-Version: 145.0.7600.0-1
-Architecture: arm64
-Filename: pool/main/g/google-chrome-stable/new-arm64.deb
-
-Package: google-chrome-beta
-Version: 146.0.1.0-1
-Architecture: amd64
-Filename: pool/main/g/google-chrome-beta/beta.deb
-EOF
-)
-assert_equal 'latest x86_64 Chrome package parsed from APT index' \
-    "$(printf '%s\n' "$chrome_packages" | chrome_version_from_packages amd64)" '144.0.7540.0-1'
-assert_equal 'latest AArch64 Chrome package parsed from APT index' \
-    "$(printf '%s\n' "$chrome_packages" | chrome_version_from_packages arm64)" '145.0.7600.0-1'
-assert_equal 'no Chrome package for architecture yields empty parse result' \
-    "$(printf '%s\n' "$chrome_packages" | chrome_version_from_packages s390x)" ''
-
 ffmpeg_old=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 ffmpeg_new=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 assert_equal 'unchanged published channels and FFmpeg do not trigger a build' \
@@ -98,6 +69,13 @@ grep -Fq 'if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$DISPATCH_PUBLIS
 grep -Fq 'cache_version_outputs_for_arch "$DISPATCH_ARCH" "$cache_stable" "$cache_chrome"' "$workflow_file" \
     || { printf '[FAIL] no-publish cache version outputs are not mapped by architecture\n' >&2; exit 1; }
 printf '[PASS] no-publish cache discovery uses architecture-specific versions\n'
+grep -Fq 'source opera-builder-lib.sh' "$workflow_file" \
+    || { printf '[FAIL] workflow does not load signed APT verification helpers\n' >&2; exit 1; }
+grep -Fq '_verified_apt_package "$CHROME_DEB_REPO_URL" stable main' "$workflow_file" \
+    || { printf '[FAIL] Chrome version discovery does not use verified APT metadata\n' >&2; exit 1; }
+grep -Fq '_prepare_apt_key "$GOOGLE_KEY_URL" "$GOOGLE_KEY_FINGERPRINT"' "$workflow_file" \
+    || { printf '[FAIL] workflow does not pin the Google APT signing key\n' >&2; exit 1; }
+printf '[PASS] Chrome version discovery uses pinned, signed APT metadata\n'
 assert_equal 'available channel version change triggers a build' \
     "$(release_inputs_changed 123.4.5.7 '' 125.6.7.8 "$ffmpeg_old" 123.4.5.6 124.5.6.7 125.6.7.8 "$ffmpeg_old")" true
 assert_equal 'missing channel is ignored when other channels are unchanged' \
