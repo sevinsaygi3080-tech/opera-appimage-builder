@@ -66,6 +66,11 @@ jobs:
         if: github.event_name != 'workflow_dispatch' || inputs.publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DISPATCH_ARCH: ${{ inputs.arch }}
+          DISPATCH_FFMPEG_URL: ${{ inputs.ffmpeg_url }}
+          DISPATCH_FFMPEG_SHA256: ${{ inputs.ffmpeg_sha256 }}
+          ARM_FFMPEG_URL: ${{ vars.LIBFFMPEG_AARCH64_URL }}
+          ARM_FFMPEG_SHA256: ${{ vars.LIBFFMPEG_AARCH64_SHA256 }}
         run: |
           set -euo pipefail
           source .github/scripts/release-version.sh
@@ -83,12 +88,29 @@ jobs:
               | sort -V | tail -1 || true
           }
 
+          release_asset_sha() {
+            local repository="$1"
+            local asset_name="$2"
+            local release_json digest
+            release_json=$(curl -fsSL --proto '=https' --proto-redir '=https' \
+              --retry 3 --retry-delay 2 --retry-all-errors \
+              --connect-timeout 15 --max-time 60 \
+              "https://api.github.com/repos/${repository}/releases/latest")
+            digest=$(printf '%s' "$release_json" | jq -er --arg name "$asset_name" \
+              '[.assets[] | select(.name == $name)][0].digest // empty')
+            digest="${digest#sha256:}"
+            [[ "$digest" =~ ^[[:xdigit:]]{64}$ ]] || return 1
+            printf '%s\n' "${digest,,}"
+          }
+
           should_build_arch() {
             local tag="$1"
             local stable="$2"
             local beta="$3"
             local developer="$4"
-            local existing body prev_stable prev_beta prev_developer
+            local ffmpeg_sha="$5"
+            local existing body prev_stable prev_beta prev_developer previous_ffmpeg_sha=""
+            local versions_dir
 
             # Do not schedule an empty architecture build, but allow the channels
             # that do exist to proceed when one signed repository has no package.
@@ -99,6 +121,17 @@ jobs:
 
             existing=$(gh release list --limit 20 --json tagName --jq '.[].tagName' 2>/dev/null || true)
             if ! printf '%s\n' "$existing" | grep -qx "$tag"; then
+              echo true
+              return
+            fi
+
+            versions_dir=$(mktemp -d)
+            if gh release download "$tag" --pattern versions.json --dir "$versions_dir" >/dev/null 2>&1; then
+              previous_ffmpeg_sha=$(jq -er '.build_inputs.ffmpeg.source_sha256 // empty' \
+                "$versions_dir/versions.json" 2>/dev/null || true)
+            fi
+            rm -rf -- "$versions_dir"
+            if [ -n "$ffmpeg_sha" ] && [ "$previous_ffmpeg_sha" != "$ffmpeg_sha" ]; then
               echo true
               return
             fi
@@ -124,8 +157,41 @@ jobs:
           ARM_BETA=$(fetch_latest beta arm64)
           ARM_DEVELOPER=$(fetch_latest developer arm64)
 
-          X86_SHOULD_BUILD=$(should_build_arch continuous "$X86_STABLE" "$X86_BETA" "$X86_DEVELOPER")
-          ARM_SHOULD_BUILD=$(should_build_arch continuous-aarch64 "$ARM_STABLE" "$ARM_BETA" "$ARM_DEVELOPER")
+          X86_FFMPEG_SHA=""
+          ARM_FFMPEG_SHA=""
+          if [ "$GITHUB_EVENT_NAME" = schedule ] || [ "$DISPATCH_ARCH" = x86_64 ]; then
+            if [ "$DISPATCH_ARCH" = x86_64 ] && [ -n "$DISPATCH_FFMPEG_URL" ]; then
+              X86_FFMPEG_SHA="${DISPATCH_FFMPEG_SHA256#sha256:}"
+              [ -n "$X86_FFMPEG_SHA" ] || { echo "Custom FFmpeg URL requires a SHA-256 digest." >&2; exit 1; }
+            else
+              X86_FFMPEG_SHA=$(release_asset_sha ModLabsCC/chromium-ffmpeg-prebuilt libffmpeg.so)
+            fi
+          fi
+          if [ "$GITHUB_EVENT_NAME" = schedule ] || [ "$DISPATCH_ARCH" = aarch64 ]; then
+            if [ "$DISPATCH_ARCH" = aarch64 ] && [ -n "$DISPATCH_FFMPEG_URL" ]; then
+              ARM_FFMPEG_SHA="${DISPATCH_FFMPEG_SHA256#sha256:}"
+            elif [ -n "$ARM_FFMPEG_URL" ]; then
+              ARM_FFMPEG_SHA="${ARM_FFMPEG_SHA256#sha256:}"
+            else
+              ARM_NWJS_JSON=$(curl -fsSL --proto '=https' --proto-redir '=https' \
+                --retry 3 --retry-delay 2 --retry-all-errors \
+                --connect-timeout 15 --max-time 60 \
+                https://api.github.com/repos/nwjs-ffmpeg-prebuilt/nwjs-ffmpeg-prebuilt/releases/latest)
+              ARM_NWJS_TAG=$(printf '%s' "$ARM_NWJS_JSON" | jq -er '.tag_name')
+              [[ "$ARM_NWJS_TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+              ARM_FFMPEG_SHA=$(printf '%s' "$ARM_NWJS_JSON" | jq -er --arg name "${ARM_NWJS_TAG}-linux-arm64.zip" \
+                '[.assets[] | select(.name == $name)][0].digest // empty')
+              ARM_FFMPEG_SHA="${ARM_FFMPEG_SHA#sha256:}"
+            fi
+            [[ "$ARM_FFMPEG_SHA" =~ ^[[:xdigit:]]{64}$ ]] || { echo "Invalid AArch64 FFmpeg SHA-256." >&2; exit 1; }
+            ARM_FFMPEG_SHA="${ARM_FFMPEG_SHA,,}"
+          fi
+          if [ "$DISPATCH_ARCH" = x86_64 ] && [ -n "$DISPATCH_FFMPEG_URL" ]; then
+            [[ "$X86_FFMPEG_SHA" =~ ^[[:xdigit:]]{64}$ ]] || { echo "Invalid x86_64 FFmpeg SHA-256." >&2; exit 1; }
+          fi
+
+          X86_SHOULD_BUILD=$(should_build_arch continuous "$X86_STABLE" "$X86_BETA" "$X86_DEVELOPER" "$X86_FFMPEG_SHA")
+          ARM_SHOULD_BUILD=$(should_build_arch continuous-aarch64 "$ARM_STABLE" "$ARM_BETA" "$ARM_DEVELOPER" "$ARM_FFMPEG_SHA")
           BUILD_ARCHES=()
           [ "$X86_SHOULD_BUILD" = true ] && BUILD_ARCHES+=(x86_64)
           [ "$ARM_SHOULD_BUILD" = true ] && BUILD_ARCHES+=(aarch64)
