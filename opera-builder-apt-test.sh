@@ -48,6 +48,12 @@ if _apt_key_fingerprint_matches "$fixture/test-key.asc" "$fingerprint"; then
 else
     _assert "pinned primary key fingerprint accepted" no yes
 fi
+if GNUPGHOME="$fixture/nonexistent-gnupghome" \
+    _apt_key_fingerprint_matches "$fixture/test-key.asc" "$fingerprint"; then
+    _assert "key fingerprint inspection works without a pre-existing GPG home" yes yes
+else
+    _assert "key fingerprint inspection works without a pre-existing GPG home" no yes
+fi
 if _apt_key_fingerprint_matches "$fixture/test-key.asc" "$(printf '0%.0s' {1..40})"; then
     _assert "wrong primary key fingerprint rejected" no yes
 else

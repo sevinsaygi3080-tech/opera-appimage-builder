@@ -44,11 +44,11 @@ Manifestte `.deb` dosyasının bireysel imzası (`signature_verified:false`) ile
 bash opera-builder-test.sh
 # → 48 geçti, 0 başarısız
 
-# GPG/GPGV gerektirir; geçici anahtarla 5 kriptografik kontrol yapar
+# GPG/GPGV gerektirir; geçici anahtarla 6 kriptografik kontrol yapar
 bash opera-builder-apt-test.sh
 ```
 
-`opera-builder-test.sh` indirme yapmayan birim testleridir ve üretim koduyla aynı yardımcı fonksiyonları `opera-builder-lib.sh` dosyasından yükler. `opera-builder-apt-test.sh` CI'da geçici GPG anahtarı üretip imza, pinned fingerprint ve bozulmuş InRelease reddini kriptografik olarak sınar (5 kontrol). `opera-builder-smoke-test-checks.sh` geçerli, bozuk ve eksik checksum manifestleri için smoke-test bütünlük kapısını yerel ELF fixture'larıyla sınar. `opera-builder-artifact-test.sh`, release artifact doğrulayıcısını x86_64 ve aarch64 sağlam fixture'larıyla ve mimari/hash/set uyuşmazlıklarıyla test eder. Build CI ayrıca `SHA256SUMS` içeriğini doğrular, her AppImage'ın manifestte yer aldığını kontrol eder; ardından oluşturulan her AppImage'ı hedef mimari açısından doğrular ve FUSE gerektirmeyen extract-and-run modunda headless `--version` başlatma testi yapar (`opera-builder-smoke-test.sh`).
+`opera-builder-test.sh` indirme yapmayan birim testleridir ve üretim koduyla aynı yardımcı fonksiyonları `opera-builder-lib.sh` dosyasından yükler. `opera-builder-apt-test.sh` CI'da geçici GPG anahtarı üretip imza, pinned fingerprint ve bozulmuş InRelease reddini ve önceden GPG home bulunmayan ortamı kriptografik olarak sınar (6 kontrol). `opera-builder-smoke-test-checks.sh` geçerli, bozuk ve eksik checksum manifestleri için smoke-test bütünlük kapısını yerel ELF fixture'larıyla sınar. `opera-builder-artifact-test.sh`, release artifact doğrulayıcısını x86_64 ve aarch64 sağlam fixture'larıyla ve mimari/hash/set uyuşmazlıklarıyla test eder. Build CI ayrıca `SHA256SUMS` içeriğini doğrular, her AppImage'ın manifestte yer aldığını kontrol eder; ardından oluşturulan her AppImage'ı hedef mimari açısından doğrular ve FUSE gerektirmeyen extract-and-run modunda headless `--version` başlatma testi yapar (`opera-builder-smoke-test.sh`).
 
 ## CI (GitHub Actions)
 

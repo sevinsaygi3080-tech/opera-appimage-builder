@@ -77,7 +77,19 @@ _require_sha256_or_opt_in() {
 
 _apt_primary_fingerprints() {
     local armored_key="$1"
-    gpg --batch --no-options --show-keys --with-colons --fingerprint "$armored_key" \
+    local gpg_home key_data
+
+    # `gpg --show-keys` still initializes its default homedir on some runner
+    # images; use a fresh existing directory so verification works on minimal CI.
+    gpg_home=$(mktemp -d) || return 1
+    chmod 0700 "$gpg_home" || { rm -rf -- "$gpg_home"; return 1; }
+    if ! key_data=$(GNUPGHOME="$gpg_home" gpg --batch --no-options --show-keys \
+        --with-colons --fingerprint "$armored_key"); then
+        rm -rf -- "$gpg_home"
+        return 1
+    fi
+    rm -rf -- "$gpg_home"
+    printf '%s\n' "$key_data" \
         | awk -F: '$1 == "pub" { primary = 1; next } $1 == "sub" { primary = 0; next } $1 == "fpr" && primary { print toupper($10) }'
 }
 
