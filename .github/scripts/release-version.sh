@@ -18,6 +18,27 @@ release_version() {
     ' <<< "$body"
 }
 
+# Extract the newest Chrome .deb version from Google's package-pool listing.
+# The builder later verifies the selected package against signed APT metadata.
+chrome_version_from_listing() {
+    local listing="$1" deb_arch="$2"
+    printf '%s\n' "$listing" \
+        | grep -Eo "href=\"google-chrome-stable_[^\"]+_${deb_arch}\\.deb\"" \
+        | sed -E "s/^href=\"google-chrome-stable_(.*)_${deb_arch}\\.deb\"$/\1/" \
+        | sort -V | tail -1 || true
+}
+
+# Print true when the signed Chrome package version changed since a build.
+# An empty previous value means this input has never been recorded.
+chrome_package_changed() {
+    local current="$1" previous="$2"
+    if [ -z "$current" ] || [ "$current" != "$previous" ]; then
+        printf 'true\n'
+    else
+        printf 'false\n'
+    fi
+}
+
 # Print true when an available channel version or the trusted FFmpeg source
 # digest differs from the last published build for this architecture.
 release_inputs_changed() {

@@ -269,6 +269,21 @@ jq -n --arg sha "$cache_provenance_sha" \
     > "$cache_provenance_tmp"
 cache_provenance=$(_widevine_cache_provenance "$cache_provenance_tmp" "$cache_provenance_sha")
 _assert "cache provenance digest eşleşince okunuyor" "$cache_provenance" $'4.5.6.7\thttps://example.invalid/chrome.deb\thttps://example.invalid/InRelease\tEB4C1BFD4F042F6DDDCCEC917721F63BD38B4796\t125.0.0.0\t'"$(printf 'a%.0s' {1..64})"$'\ttrue'
+if _widevine_cache_matches_chrome_package "$cache_provenance_tmp" 125.0.0.0 "$(printf 'a%.0s' {1..64})"; then
+    _assert "Chrome package version and digest match Widevine cache" "match" "match"
+else
+    _assert "Chrome package version and digest match Widevine cache" "mismatch" "match"
+fi
+if _widevine_cache_matches_chrome_package "$cache_provenance_tmp" 126.0.0.0 "$(printf 'a%.0s' {1..64})"; then
+    _assert "Chrome package update invalidates Widevine cache" "match" "mismatch"
+else
+    _assert "Chrome package update invalidates Widevine cache" "mismatch" "mismatch"
+fi
+if _widevine_cache_matches_chrome_package "$cache_provenance_tmp" 125.0.0.0 "$(printf 'b%.0s' {1..64})"; then
+    _assert "Chrome package digest update invalidates Widevine cache" "match" "mismatch"
+else
+    _assert "Chrome package digest update invalidates Widevine cache" "mismatch" "mismatch"
+fi
 if _widevine_cache_provenance "$cache_provenance_tmp" "$(printf '%064d' 0)" >/dev/null 2>&1; then
     _assert "farklı Widevine digest'ine ait provenance reddediliyor" "accepted" "rejected"
 else

@@ -250,134 +250,153 @@ CHROME_DEB_REPO_VERIFIED=false
 CHROME_DEB_VERSION=""
 CHROME_DEB_SHA256=""
 WIDEVINE_VERSION=""
+cached_widevine="$CACHE_DIR/libwidevinecdm.so"
+cache_provenance_file="$CACHE_DIR/widevine-provenance.json"
 
-if [ ! -s ./libwidevinecdm.so ]; then
-    cached_widevine="$CACHE_DIR/libwidevinecdm.so"
-    cache_reused=0
+# Always compare the candidate Widevine binary with the newest Chrome package
+# from authenticated Google APT metadata; the cache TTL must not delay security
+# fixes delivered in a new signed Chrome package.
+google_keyring=$(_prepare_apt_key "$GOOGLE_KEY_URL" "$GOOGLE_KEY_FINGERPRINT" "$WORK_DIR/google-apt-key")
+chrome_metadata=$(_verified_apt_package "$CHROME_DEB_REPO_URL" stable main \
+    google-chrome-stable "$DEB_ARCH" "$WORK_DIR/google-apt-metadata" \
+    "$google_keyring" "$GOOGLE_KEY_FINGERPRINT")
+IFS=$'\t' read -r chrome_expected_version chrome_filename chrome_expected_sha \
+    CHROME_DEB_RELEASE_URL CHROME_DEB_KEY_FINGERPRINT <<< "$chrome_metadata"
+case "$chrome_filename" in
+    "pool/main/g/google-chrome-stable/google-chrome-stable_${chrome_expected_version}_${DEB_ARCH}.deb") ;;
+    *) _die "Unexpected Chrome package path in signed metadata: $chrome_filename" ;;
+esac
+CHROME_DEB_URL="$CHROME_DEB_REPO_URL/$chrome_filename"
+CHROME_DEB_VERSION="$chrome_expected_version"
+CHROME_DEB_SHA256="$chrome_expected_sha"
+CHROME_DEB_REPO_VERIFIED=true
+_log "Latest signed Chrome package: $CHROME_DEB_VERSION ($CHROME_DEB_SHA256)"
 
-    if [ -s "$cached_widevine" ] \
-        && [ "$WIDEVINE_CACHE_MAX_AGE_DAYS" -gt 0 ] \
-        && _cache_is_fresh "$cached_widevine" "$WIDEVINE_CACHE_MAX_AGE_SECONDS"; then
-        cp "$cached_widevine" ./libwidevinecdm.so || _die "Could not copy cached Widevine"
-        cached_widevine_sha=$(sha256sum -- ./libwidevinecdm.so | awk '{print $1}')
-        cache_provenance_file="$CACHE_DIR/widevine-provenance.json"
-        if [ -s "$cache_provenance_file" ] \
-            && cache_provenance=$(_widevine_cache_provenance "$cache_provenance_file" "$cached_widevine_sha"); then
-            IFS=$'\t' read -r WIDEVINE_VERSION CHROME_DEB_URL CHROME_DEB_RELEASE_URL \
-                CHROME_DEB_KEY_FINGERPRINT CHROME_DEB_VERSION CHROME_DEB_SHA256 \
-                CHROME_DEB_REPO_VERIFIED <<< "$cache_provenance"
-            if [ "$CHROME_DEB_REPO_VERIFIED" = true ]; then
-                cache_reused=1
-                _log "Using fresh Widevine cache with verified package provenance: $cached_widevine"
-                _log "Widevine version (cached): ${WIDEVINE_VERSION:-unknown}"
-            else
-                _warn "Cached Widevine has no verified Chrome repository provenance; refreshing it."
-            fi
-        else
-            _warn "Widevine cache provenance is missing or does not match the cached binary; refreshing it."
-        fi
-        if [ "$cache_reused" -ne 1 ]; then
-            rm -f -- ./libwidevinecdm.so
-        fi
-    fi
-
-    if [ "$cache_reused" -ne 1 ]; then
-        if [ -s "$cached_widevine" ]; then
-            _warn "Cached Widevine is stale or lacks verified provenance; refreshing it."
-        fi
-        google_keyring=$(_prepare_apt_key "$GOOGLE_KEY_URL" "$GOOGLE_KEY_FINGERPRINT" "$WORK_DIR/google-apt-key")
-        chrome_metadata=$(_verified_apt_package "$CHROME_DEB_REPO_URL" stable main \
-            google-chrome-stable "$DEB_ARCH" "$WORK_DIR/google-apt-metadata" \
-            "$google_keyring" "$GOOGLE_KEY_FINGERPRINT")
-        IFS=$'\t' read -r chrome_expected_version chrome_filename chrome_expected_sha \
-            CHROME_DEB_RELEASE_URL CHROME_DEB_KEY_FINGERPRINT <<< "$chrome_metadata"
-        case "$chrome_filename" in
-            "pool/main/g/google-chrome-stable/google-chrome-stable_${chrome_expected_version}_${DEB_ARCH}.deb") ;;
-            *) _die "Unexpected Chrome package path in signed metadata: $chrome_filename" ;;
-        esac
-        CHROME_DEB_URL="$CHROME_DEB_REPO_URL/$chrome_filename"
-        chrome_deb="$WORK_DIR/google-chrome-stable_current_${DEB_ARCH}.deb"
-        # BUILD_ID ile benzersiz isim — paralel çalışmada çakışma olmaz (#6)
-        extract_dir="$WORK_DIR/chrome-extract-${BUILD_ID}"
-
-        rm -rf "$extract_dir"
-        mkdir -p "$extract_dir" || _die "Could not create chrome extract directory"
-
-        _download_file "$CHROME_DEB_URL" "$chrome_deb"
-        _verify_sha256 "$chrome_deb" "$chrome_expected_sha"
-        chrome_version=$(_validate_deb_package "$chrome_deb" google-chrome-stable "$DEB_ARCH" \
-            "$chrome_expected_version") || _die "Chrome package metadata validation failed"
-        chrome_deb_sha256=$(sha256sum -- "$chrome_deb" | awk '{print $1}')
-        CHROME_DEB_VERSION="$chrome_version"
-        CHROME_DEB_SHA256="$chrome_deb_sha256"
-        CHROME_DEB_REPO_VERIFIED=true
-        _log "Verified Chrome $chrome_version package against signed repository metadata (SHA-256: $chrome_deb_sha256)"
-
-        dpkg-deb -x "$chrome_deb" "$extract_dir" || _die "Could not extract Chrome package"
-
-        widevine="$extract_dir/opt/google/chrome/WidevineCdm/_platform_specific/${WIDEVINE_PLATFORM}/libwidevinecdm.so"
-        [ -s "$widevine" ] || _die "Widevine library not found in Chrome package"
-
-        cp "$widevine" ./libwidevinecdm.so || _die "Could not copy Widevine library"
-
-        # Widevine sürümünü manifest.json'dan oku ve logla (#8)
-        widevine_manifest="$extract_dir/opt/google/chrome/WidevineCdm/manifest.json"
-        if [ -f "$widevine_manifest" ]; then
-            widevine_ver=$(grep -Eo '"version"[[:space:]]*:[[:space:]]*"[^"]*"' "$widevine_manifest" \
-                | grep -Eo '"[0-9][^"]*"' | tr -d '"' || true)
-            WIDEVINE_VERSION="$widevine_ver"
-            [ -n "$widevine_ver" ] \
-                && _log "Widevine version: $widevine_ver" \
-                || _warn "Widevine version could not be read from manifest.json"
-        else
-            _warn "WidevineCdm/manifest.json not found; version unknown"
-        fi
-
-        # Bind provenance to this exact source file, never a cache path that another
-        # concurrent build may replace between the copy and the hash operation.
-        source_widevine_sha=$(sha256sum -- "$widevine" | awk '{print $1}')
-        if _atomic_cache_copy "$widevine" "$cached_widevine"; then
-            cached_widevine_sha="$source_widevine_sha"
-            cache_provenance_tmp=$(mktemp "$CACHE_DIR/widevine-provenance.json.tmp.XXXXXX") || true
-            if [ -n "${cache_provenance_tmp:-}" ] \
-                && jq -n \
-                    --arg widevine_sha256 "$cached_widevine_sha" \
-                    --arg widevine_version "${WIDEVINE_VERSION:-unknown}" \
-                    --arg chrome_url "$CHROME_DEB_URL" \
-                    --arg chrome_release_url "$CHROME_DEB_RELEASE_URL" \
-                    --arg chrome_key_fingerprint "$CHROME_DEB_KEY_FINGERPRINT" \
-                    --arg chrome_version "$CHROME_DEB_VERSION" \
-                    --arg chrome_sha256 "$CHROME_DEB_SHA256" \
-                    --argjson chrome_repo_verified "$CHROME_DEB_REPO_VERIFIED" \
-                    '{widevine_sha256:$widevine_sha256,widevine_version:$widevine_version,chrome_deb:{url:$chrome_url,release_url:$chrome_release_url,key_fingerprint:$chrome_key_fingerprint,version:$chrome_version,sha256:$chrome_sha256,sha256_verified:$chrome_repo_verified,repository_signature_verified:$chrome_repo_verified}}' \
-                    > "$cache_provenance_tmp" \
-                && mv -f -- "$cache_provenance_tmp" "$CACHE_DIR/widevine-provenance.json"; then
-                _log "Widevine cached with matching provenance at $cached_widevine"
-            else
-                [ -z "${cache_provenance_tmp:-}" ] || rm -f -- "$cache_provenance_tmp"
-                _warn "Widevine cached, but its provenance record could not be updated."
-            fi
-        else
-            _warn "Could not update Widevine cache at $cached_widevine"
-        fi
-    fi
-else
+# A previously supplied file is reusable only when its authenticated source
+# package still matches the latest signed version and digest.
+if [ -s ./libwidevinecdm.so ]; then
     local_widevine_sha=$(sha256sum -- ./libwidevinecdm.so | awk '{print $1}')
-    cache_provenance_file="$CACHE_DIR/widevine-provenance.json"
     if [ -s "$cache_provenance_file" ] \
         && cache_provenance=$(_widevine_cache_provenance "$cache_provenance_file" "$local_widevine_sha"); then
-        IFS=$'\t' read -r WIDEVINE_VERSION CHROME_DEB_URL CHROME_DEB_RELEASE_URL \
-            CHROME_DEB_KEY_FINGERPRINT CHROME_DEB_VERSION CHROME_DEB_SHA256 \
-            CHROME_DEB_REPO_VERIFIED <<< "$cache_provenance"
+        IFS=$'\t' read -r WIDEVINE_VERSION cached_chrome_url cached_chrome_release_url \
+            cached_chrome_key_fingerprint cached_chrome_version cached_chrome_sha256 \
+            cached_chrome_repo_verified <<< "$cache_provenance"
+        if [ "$cached_chrome_repo_verified" = true ] \
+            && _widevine_cache_matches_chrome_package "$cache_provenance_file" \
+                "$CHROME_DEB_VERSION" "$CHROME_DEB_SHA256"; then
+            CHROME_DEB_URL="$cached_chrome_url"
+            CHROME_DEB_RELEASE_URL="$cached_chrome_release_url"
+            CHROME_DEB_KEY_FINGERPRINT="$cached_chrome_key_fingerprint"
+            _log "Existing Widevine matches the latest signed Chrome package."
+        else
+            _warn "Existing Widevine is not from the latest signed Chrome package; replacing it."
+            rm -f -- ./libwidevinecdm.so
+        fi
     else
         case "${ALLOW_UNVERIFIED_WIDEVINE,,}" in
             1|true|yes)
                 _warn "Using pre-existing Widevine without verified Chrome repository provenance by explicit opt-in."
+                CHROME_DEB_REPO_VERIFIED=false
+                CHROME_DEB_VERSION=""
+                CHROME_DEB_SHA256=""
+                CHROME_DEB_URL=""
+                CHROME_DEB_RELEASE_URL=""
+                CHROME_DEB_KEY_FINGERPRINT=""
                 ;;
             *)
-                _die "Pre-existing libwidevinecdm.so lacks verified provenance; remove it or explicitly set ALLOW_UNVERIFIED_WIDEVINE=1"
+                _die "Pre-existing libwidevinecdm.so lacks verified or current Chrome provenance; remove it or explicitly set ALLOW_UNVERIFIED_WIDEVINE=1"
                 ;;
         esac
+    fi
+elif [ -s "$cached_widevine" ] \
+    && [ "$WIDEVINE_CACHE_MAX_AGE_DAYS" -gt 0 ] \
+    && _cache_is_fresh "$cached_widevine" "$WIDEVINE_CACHE_MAX_AGE_SECONDS"; then
+    cp "$cached_widevine" ./libwidevinecdm.so || _die "Could not copy cached Widevine"
+    cached_widevine_sha=$(sha256sum -- ./libwidevinecdm.so | awk '{print $1}')
+    if [ -s "$cache_provenance_file" ] \
+        && cache_provenance=$(_widevine_cache_provenance "$cache_provenance_file" "$cached_widevine_sha"); then
+        IFS=$'\t' read -r WIDEVINE_VERSION cached_chrome_url cached_chrome_release_url \
+            cached_chrome_key_fingerprint cached_chrome_version cached_chrome_sha256 \
+            cached_chrome_repo_verified <<< "$cache_provenance"
+        if [ "$cached_chrome_repo_verified" = true ] \
+            && _widevine_cache_matches_chrome_package "$cache_provenance_file" \
+                "$CHROME_DEB_VERSION" "$CHROME_DEB_SHA256"; then
+            CHROME_DEB_URL="$cached_chrome_url"
+            CHROME_DEB_RELEASE_URL="$cached_chrome_release_url"
+            CHROME_DEB_KEY_FINGERPRINT="$cached_chrome_key_fingerprint"
+            _log "Using fresh Widevine cache matching the latest signed Chrome package: $cached_widevine"
+            _log "Widevine version (cached): ${WIDEVINE_VERSION:-unknown}"
+        else
+            _warn "Widevine cache does not match the latest signed Chrome package; refreshing it."
+            rm -f -- ./libwidevinecdm.so
+        fi
+    else
+        _warn "Widevine cache provenance is missing or does not match the cached binary; refreshing it."
+        rm -f -- ./libwidevinecdm.so
+    fi
+fi
+
+if [ ! -s ./libwidevinecdm.so ]; then
+    if [ -s "$cached_widevine" ]; then
+        _warn "Cached Widevine is stale or lacks matching verified provenance; refreshing it."
+    fi
+    chrome_deb="$WORK_DIR/google-chrome-stable_current_${DEB_ARCH}.deb"
+    # BUILD_ID ile benzersiz isim — paralel çalışmada çakışma olmaz (#6)
+    extract_dir="$WORK_DIR/chrome-extract-${BUILD_ID}"
+    rm -rf "$extract_dir"
+    mkdir -p "$extract_dir" || _die "Could not create chrome extract directory"
+
+    _download_file "$CHROME_DEB_URL" "$chrome_deb"
+    _verify_sha256 "$chrome_deb" "$chrome_expected_sha"
+    chrome_version=$(_validate_deb_package "$chrome_deb" google-chrome-stable "$DEB_ARCH" \
+        "$chrome_expected_version") || _die "Chrome package metadata validation failed"
+    chrome_deb_sha256=$(sha256sum -- "$chrome_deb" | awk '{print $1}')
+    CHROME_DEB_VERSION="$chrome_version"
+    CHROME_DEB_SHA256="$chrome_deb_sha256"
+    CHROME_DEB_REPO_VERIFIED=true
+    _log "Verified Chrome $chrome_version package against signed repository metadata (SHA-256: $chrome_deb_sha256)"
+
+    dpkg-deb -x "$chrome_deb" "$extract_dir" || _die "Could not extract Chrome package"
+    widevine="$extract_dir/opt/google/chrome/WidevineCdm/_platform_specific/${WIDEVINE_PLATFORM}/libwidevinecdm.so"
+    [ -s "$widevine" ] || _die "Widevine library not found in Chrome package"
+    cp "$widevine" ./libwidevinecdm.so || _die "Could not copy Widevine library"
+
+    widevine_manifest="$extract_dir/opt/google/chrome/WidevineCdm/manifest.json"
+    if [ -f "$widevine_manifest" ]; then
+        widevine_ver=$(grep -Eo '"version"[[:space:]]*:[[:space:]]*"[^"]*"' "$widevine_manifest" \
+            | grep -Eo '"[0-9][^"]*"' | tr -d '"' || true)
+        WIDEVINE_VERSION="$widevine_ver"
+        [ -n "$widevine_ver" ] \
+            && _log "Widevine version: $widevine_ver" \
+            || _warn "Widevine version could not be read from manifest.json"
+    else
+        _warn "WidevineCdm/manifest.json not found; version unknown"
+    fi
+
+    source_widevine_sha=$(sha256sum -- "$widevine" | awk '{print $1}')
+    if _atomic_cache_copy "$widevine" "$cached_widevine"; then
+        cached_widevine_sha="$source_widevine_sha"
+        cache_provenance_tmp=$(mktemp "$CACHE_DIR/widevine-provenance.json.tmp.XXXXXX") || true
+        if [ -n "${cache_provenance_tmp:-}" ] \
+            && jq -n \
+                --arg widevine_sha256 "$cached_widevine_sha" \
+                --arg widevine_version "${WIDEVINE_VERSION:-unknown}" \
+                --arg chrome_url "$CHROME_DEB_URL" \
+                --arg chrome_release_url "$CHROME_DEB_RELEASE_URL" \
+                --arg chrome_key_fingerprint "$CHROME_DEB_KEY_FINGERPRINT" \
+                --arg chrome_version "$CHROME_DEB_VERSION" \
+                --arg chrome_sha256 "$CHROME_DEB_SHA256" \
+                --argjson chrome_repo_verified "$CHROME_DEB_REPO_VERIFIED" \
+                '{widevine_sha256:$widevine_sha256,widevine_version:$widevine_version,chrome_deb:{url:$chrome_url,release_url:$chrome_release_url,key_fingerprint:$chrome_key_fingerprint,version:$chrome_version,sha256:$chrome_sha256,sha256_verified:$chrome_repo_verified,repository_signature_verified:$chrome_repo_verified}}' \
+                > "$cache_provenance_tmp" \
+            && mv -f -- "$cache_provenance_tmp" "$CACHE_DIR/widevine-provenance.json"; then
+            _log "Widevine cached with matching provenance at $cached_widevine"
+        else
+            [ -z "${cache_provenance_tmp:-}" ] || rm -f -- "$cache_provenance_tmp"
+            _warn "Widevine cached, but its provenance record could not be updated."
+        fi
+    else
+        _warn "Could not update Widevine cache at $cached_widevine"
     fi
 fi
 

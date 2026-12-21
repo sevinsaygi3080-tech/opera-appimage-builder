@@ -37,12 +37,31 @@ done
 assert_equal 'large release notes parse safely with pipefail enabled' \
     "$(release_version "$large_body" stable)" '123.4.5.6'
 
+chrome_listing=$(cat <<'EOF'
+<a href="google-chrome-stable_143.0.7499.192-1_amd64.deb">old</a>
+<a href="google-chrome-stable_144.0.7540.0-1_amd64.deb">new</a>
+<a href="google-chrome-stable_145.0.7600.0-1_arm64.deb">arm</a>
+EOF
+)
+assert_equal 'latest x86_64 Chrome package parsed from listing' \
+    "$(chrome_version_from_listing "$chrome_listing" amd64)" '144.0.7540.0-1'
+assert_equal 'latest AArch64 Chrome package parsed from listing' \
+    "$(chrome_version_from_listing "$chrome_listing" arm64)" '145.0.7600.0-1'
+assert_equal 'no Chrome package for architecture yields empty parse result' \
+    "$(chrome_version_from_listing "$chrome_listing" s390x)" ''
+
 ffmpeg_old=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 ffmpeg_new=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 assert_equal 'unchanged published channels and FFmpeg do not trigger a build' \
     "$(release_inputs_changed 123.4.5.6 '' 125.6.7.8 "$ffmpeg_old" 123.4.5.6 124.5.6.7 125.6.7.8 "$ffmpeg_old")" false
 assert_equal 'FFmpeg digest change triggers a security refresh build' \
     "$(release_inputs_changed 123.4.5.6 '' 125.6.7.8 "$ffmpeg_new" 123.4.5.6 124.5.6.7 125.6.7.8 "$ffmpeg_old")" true
+assert_equal 'unchanged Chrome package does not trigger a Widevine refresh build' \
+    "$(chrome_package_changed 144.0.7540.0-1 144.0.7540.0-1)" false
+assert_equal 'Chrome security package version change triggers a build' \
+    "$(chrome_package_changed 145.0.7600.0-1 144.0.7540.0-1)" true
+assert_equal 'missing prior Chrome version triggers a build' \
+    "$(chrome_package_changed 144.0.7540.0-1 '')" true
 assert_equal 'available channel version change triggers a build' \
     "$(release_inputs_changed 123.4.5.7 '' 125.6.7.8 "$ffmpeg_old" 123.4.5.6 124.5.6.7 125.6.7.8 "$ffmpeg_old")" true
 assert_equal 'missing channel is ignored when other channels are unchanged' \

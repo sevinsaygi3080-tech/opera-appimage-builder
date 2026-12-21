@@ -263,6 +263,18 @@ _widevine_cache_provenance() {
     ' "$metadata_file"
 }
 
+_widevine_cache_matches_chrome_package() {
+    local metadata_file="$1"
+    local chrome_version="$2"
+    local chrome_sha256="$3"
+    jq -e --arg version "$chrome_version" --arg sha256 "$chrome_sha256" '
+        .chrome_deb.repository_signature_verified == true
+        and .chrome_deb.sha256_verified == true
+        and .chrome_deb.version == $version
+        and .chrome_deb.sha256 == $sha256
+    ' "$metadata_file" >/dev/null
+}
+
 _atomic_cache_copy() {
     # Publish a complete cache entry with same-filesystem rename so readers never
     # observe a partially copied shared cache file.
