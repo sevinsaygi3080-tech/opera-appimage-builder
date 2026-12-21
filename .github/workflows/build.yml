@@ -212,89 +212,31 @@ jobs:
           echo "x86_64: stable=$X86_STABLE beta=$X86_BETA developer=$X86_DEVELOPER ($X86_SHOULD_BUILD)"
           echo "aarch64: stable=$ARM_STABLE beta=$ARM_BETA developer=$ARM_DEVELOPER ($ARM_SHOULD_BUILD)"
 
+  # Manual no-publish builds run with read-only permissions and do not release.
   build:
     needs: check-version
-    if: >
-      needs.check-version.outputs.should_build == 'true' ||
-      github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.publish == false
     strategy:
       fail-fast: false
       matrix:
         arch: ${{ github.event_name == 'workflow_dispatch' && fromJSON(format('["{0}"]', inputs.arch || 'x86_64')) || fromJSON(needs.check-version.outputs.build_arches) }}
     runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Önbelleği geri yükle
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: .cache/opera-builder
-          key: opera-builder-cache-${{ matrix.arch }}-${{ matrix.arch == 'aarch64' && needs.check-version.outputs.arm_stable || needs.check-version.outputs.x86_stable }}
-          restore-keys: |
-            opera-builder-cache-${{ matrix.arch }}-
+          persist-credentials: false
 
-      - name: Bağımlılıkları yükle
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
-            curl dpkg binutils coreutils findutils jq gnupg gpgv gzip
+      - name: Build and validate available channels
+        uses: ./.github/actions/build-opera
+        with:
+          arch: ${{ matrix.arch }}
+          cache-key: opera-builder-cache-${{ matrix.arch }}-${{ matrix.arch == 'aarch64' && needs.check-version.outputs.arm_stable || needs.check-version.outputs.x86_stable }}
+          ffmpeg-url: ${{ (inputs.arch == matrix.arch && inputs.ffmpeg_url) || (matrix.arch == 'aarch64' && vars.LIBFFMPEG_AARCH64_URL) || '' }}
+          ffmpeg-sha256: ${{ (inputs.arch == matrix.arch && inputs.ffmpeg_sha256) || (matrix.arch == 'aarch64' && vars.LIBFFMPEG_AARCH64_SHA256) || '' }}
 
-      - name: Signed APT metadata kriptografi testleri
-        run: bash opera-builder-apt-test.sh
-
-      - name: AppImage'ları oluştur
-        run: |
-          chmod +x opera-builder.sh
-          if [ "$ARCH" = "aarch64" ]; then
-            APPIMAGE_RELEASE_TAG="continuous-aarch64"
-          else
-            APPIMAGE_RELEASE_TAG="continuous"
-          fi
-          set +e
-          ARCH="$ARCH" APPIMAGE_RELEASE_TAG="$APPIMAGE_RELEASE_TAG" bash opera-builder.sh 2>&1 \
-            | tee "$RUNNER_TEMP/opera-builder.log"
-          build_status=${PIPESTATUS[0]}
-          set -e
-          if [ "$build_status" -ne 0 ]; then
-            python3 - "$RUNNER_TEMP/opera-builder.log" <<'PY'
-          import sys
-          from pathlib import Path
-
-          lines = Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines()
-          message = " | ".join(line.strip() for line in lines[-8:] if line.strip())[:1500]
-          message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-          print(f"::error title=Opera builder failure::{message}")
-          PY
-            exit "$build_status"
-          fi
-        env:
-          ARCH: ${{ matrix.arch }}
-          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
-          WORK_DIR: ${{ runner.temp }}/opera-builder-work
-          LIBFFMPEG_URL: ${{ (inputs.arch == matrix.arch && inputs.ffmpeg_url) || (matrix.arch == 'aarch64' && vars.LIBFFMPEG_AARCH64_URL) || '' }}
-          LIBFFMPEG_SHA256: ${{ (inputs.arch == matrix.arch && inputs.ffmpeg_sha256) || (matrix.arch == 'aarch64' && vars.LIBFFMPEG_AARCH64_SHA256) || '' }}
-
-      - name: Testleri çalıştır
-        run: bash opera-builder-test.sh
-
-      - name: Çıktıları doğrula
-        run: |
-          ls -lh ./*.AppImage
-          cat SHA256SUMS
-          cat versions.json
-
-      - name: AppImage smoke testleri
-        run: ARCH="${{ matrix.arch }}" bash opera-builder-smoke-test.sh
-
-      - name: Release artifact manifestini doğrula
-        env:
-          ARCH: ${{ matrix.arch }}
-        run: python3 opera-builder-verify-artifacts.py "$ARCH"
-
-      - name: Artifact yükle
-        if: github.event_name == 'schedule' || inputs.publish || inputs.upload_artifact
+      - name: Upload optional no-publish artifact
+        if: inputs.upload_artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: opera-appimages-${{ matrix.arch }}
@@ -306,7 +248,7 @@ jobs:
           retention-days: 1
 
   release:
-    needs: [check-version, build]
+    needs: check-version
     if: >-
       (github.event_name == 'schedule' && needs.check-version.outputs.should_build == 'true') ||
       (github.event_name == 'workflow_dispatch' && inputs.publish)
@@ -317,27 +259,22 @@ jobs:
     concurrency:
       group: opera-appimage-release-${{ matrix.arch }}
       cancel-in-progress: false
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     permissions:
-      actions: write
       contents: write
     steps:
-      - name: Doğrulama aracını checkout et
+      - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          path: verifier-source
           persist-credentials: false
 
-      - name: Artifact'ı indir
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+      - name: Build and validate available channels without Actions artifact storage
+        uses: ./.github/actions/build-opera
         with:
-          name: opera-appimages-${{ matrix.arch }}
-
-      - name: İndirilen artifact manifestini doğrula
-        env:
-          ARCH: ${{ matrix.arch }}
-        run: |
-          python3 verifier-source/opera-builder-verify-artifacts.py "$ARCH"
+          arch: ${{ matrix.arch }}
+          cache-key: opera-builder-cache-${{ matrix.arch }}-${{ matrix.arch == 'aarch64' && needs.check-version.outputs.arm_stable || needs.check-version.outputs.x86_stable }}
+          ffmpeg-url: ${{ (inputs.arch == matrix.arch && inputs.ffmpeg_url) || (matrix.arch == 'aarch64' && vars.LIBFFMPEG_AARCH64_URL) || '' }}
+          ffmpeg-sha256: ${{ (inputs.arch == matrix.arch && inputs.ffmpeg_sha256) || (matrix.arch == 'aarch64' && vars.LIBFFMPEG_AARCH64_SHA256) || '' }}
 
       - name: Mimariye özel release'i güncelle
         env:
@@ -410,19 +347,3 @@ jobs:
               ./SHA256SUMS \
               ./versions.json
           fi
-
-      - name: Başarıyla yayımlanan geçici artifact'ı sil
-        if: success()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ARTIFACT_NAME: opera-appimages-${{ matrix.arch }}
-        run: |
-          set -euo pipefail
-          artifact_id=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts" \
-            --jq ".artifacts[] | select(.name == env.ARTIFACT_NAME) | .id" | head -n 1)
-          if [ -z "$artifact_id" ]; then
-            echo "No transferred workflow artifact found for ${ARTIFACT_NAME}; nothing to delete."
-            exit 0
-          fi
-          gh api --method DELETE "repos/${GITHUB_REPOSITORY}/actions/artifacts/${artifact_id}" \
-            || { echo "Warning: could not delete temporary artifact ${ARTIFACT_NAME}; it expires after one day." >&2; }
