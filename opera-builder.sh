@@ -226,37 +226,27 @@ if [ -s ./libwidevinecdm.so ]; then
                 ;;
         esac
     fi
-elif [ -s "$cached_widevine" ] \
-    && [ "$WIDEVINE_CACHE_MAX_AGE_DAYS" -gt 0 ] \
-    && _cache_is_fresh "$cached_widevine" "$WIDEVINE_CACHE_MAX_AGE_SECONDS"; then
-    cp "$cached_widevine" ./libwidevinecdm.so || _die "Could not copy cached Widevine"
-    if _widevine_cache_is_reusable ./libwidevinecdm.so "$cache_provenance_file" \
-        "$WIDEVINE_CACHE_MAX_AGE_SECONDS" "$CHROME_DEB_VERSION" "$CHROME_DEB_SHA256"; then
-        cached_widevine_sha=$(sha256sum -- ./libwidevinecdm.so | awk '{print $1}')
-        cache_provenance=$(_widevine_cache_provenance "$cache_provenance_file" "$cached_widevine_sha") || true
-        if [ -n "$cache_provenance" ]; then
-            IFS=$'\t' read -r WIDEVINE_VERSION cached_chrome_url cached_chrome_release_url \
-                cached_chrome_key_fingerprint cached_chrome_version cached_chrome_sha256 \
-                cached_chrome_repo_verified <<< "$cache_provenance"
-            if [ "$cached_chrome_repo_verified" = true ] \
-                && [ "$cached_chrome_version" = "$CHROME_DEB_VERSION" ] \
-                && [ "$cached_chrome_sha256" = "$CHROME_DEB_SHA256" ]; then
-                CHROME_DEB_URL="$cached_chrome_url"
-                CHROME_DEB_RELEASE_URL="$cached_chrome_release_url"
-                CHROME_DEB_KEY_FINGERPRINT="$cached_chrome_key_fingerprint"
-                _log "Using fresh Widevine cache matching the latest signed Chrome package: $cached_widevine"
-                _log "Widevine version (cached): ${WIDEVINE_VERSION:-unknown}"
-            else
-                _warn "Widevine cache provenance changed during validation; refreshing it."
-                rm -f -- ./libwidevinecdm.so
-            fi
+elif [ -s "$cached_widevine" ]; then
+    if cache_provenance=$(_widevine_cache_restore "$cached_widevine" ./libwidevinecdm.so \
+        "$cache_provenance_file" "$WIDEVINE_CACHE_MAX_AGE_SECONDS" \
+        "$CHROME_DEB_VERSION" "$CHROME_DEB_SHA256"); then
+        IFS=$'\t' read -r WIDEVINE_VERSION cached_chrome_url cached_chrome_release_url \
+            cached_chrome_key_fingerprint cached_chrome_version cached_chrome_sha256 \
+            cached_chrome_repo_verified <<< "$cache_provenance"
+        if [ "$cached_chrome_repo_verified" = true ] \
+            && [ "$cached_chrome_version" = "$CHROME_DEB_VERSION" ] \
+            && [ "$cached_chrome_sha256" = "$CHROME_DEB_SHA256" ]; then
+            CHROME_DEB_URL="$cached_chrome_url"
+            CHROME_DEB_RELEASE_URL="$cached_chrome_release_url"
+            CHROME_DEB_KEY_FINGERPRINT="$cached_chrome_key_fingerprint"
+            _log "Using fresh Widevine cache matching the latest signed Chrome package: $cached_widevine"
+            _log "Widevine version (cached): ${WIDEVINE_VERSION:-unknown}"
         else
             _warn "Widevine cache provenance changed during validation; refreshing it."
             rm -f -- ./libwidevinecdm.so
         fi
     else
-        _warn "Widevine cache does not match the latest signed Chrome package; refreshing it."
-        rm -f -- ./libwidevinecdm.so
+        _warn "Widevine cache is stale or does not match the latest signed Chrome package; refreshing it."
     fi
 fi
 

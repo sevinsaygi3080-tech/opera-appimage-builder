@@ -313,6 +313,21 @@ if _widevine_cache_is_reusable "$widevine_cache_binary" "$cache_provenance_tmp" 
 else
     _assert "fresh cache with current signed Chrome provenance is reusable" "rejected" "reusable"
 fi
+widevine_restore_dest=$(mktemp)
+rm -f -- "$widevine_restore_dest"
+widevine_restore_provenance=$(_widevine_cache_restore "$widevine_cache_binary" "$widevine_restore_dest" \
+    "$cache_provenance_tmp" 3600 125.0.0.0 "$(printf 'a%.0s' {1..64})")
+_assert "restore helper copies only a current signed cache entry" \
+    "$(sha256sum "$widevine_restore_dest" | awk '{print $1}')" "$cache_provenance_sha"
+_assert "restore helper returns validated provenance" "$widevine_restore_provenance" "$cache_provenance"
+rm -f -- "$widevine_restore_dest"
+if _widevine_cache_restore "$widevine_cache_binary" "$widevine_restore_dest" \
+    "$cache_provenance_tmp" 3600 126.0.0.0 "$(printf 'a%.0s' {1..64})" >/dev/null; then
+    _assert "restore helper refreshes after Chrome version changes" "reused" "rejected"
+else
+    _assert "restore helper refreshes after Chrome version changes" "rejected" "rejected"
+fi
+_assert "rejected restore leaves no local Widevine copy" "$(test -e "$widevine_restore_dest" && echo present || echo absent)" absent
 if _widevine_cache_is_reusable "$widevine_cache_binary" "$cache_provenance_tmp" 3600 126.0.0.0 "$(printf 'a%.0s' {1..64})"; then
     _assert "new Chrome version rejects the entire cached candidate" "reusable" "rejected"
 else
@@ -330,6 +345,13 @@ if _widevine_cache_is_reusable "$widevine_cache_tampered" "$cache_provenance_tmp
 else
     _assert "binary/provenance mismatch rejects cached candidate" "rejected" "rejected"
 fi
+if _widevine_cache_restore "$widevine_cache_tampered" "$widevine_restore_dest" \
+    "$cache_provenance_tmp" 3600 125.0.0.0 "$(printf 'a%.0s' {1..64})" >/dev/null; then
+    _assert "restore helper rejects tampered cached bytes" "restored" "rejected"
+else
+    _assert "restore helper rejects tampered cached bytes" "rejected" "rejected"
+fi
+_assert "tampered restore leaves no local Widevine copy" "$(test -e "$widevine_restore_dest" && echo present || echo absent)" absent
 if _widevine_cache_provenance "$cache_provenance_tmp" "$(printf '%064d' 0)" >/dev/null 2>&1; then
     _assert "farklı Widevine digest'ine ait provenance reddediliyor" "accepted" "rejected"
 else
@@ -346,13 +368,27 @@ if _widevine_cache_is_reusable "$widevine_cache_binary" "$cache_provenance_tmp.u
 else
     _assert "unverified provenance rejects the entire cached candidate" "rejected" "rejected"
 fi
+if _widevine_cache_restore "$widevine_cache_binary" "$widevine_restore_dest" \
+    "$cache_provenance_tmp.unverified" 3600 125.0.0.0 "$(printf 'a%.0s' {1..64})" >/dev/null; then
+    _assert "restore helper rejects unverified provenance" "restored" "rejected"
+else
+    _assert "restore helper rejects unverified provenance" "rejected" "rejected"
+fi
+_assert "unverified restore leaves no local Widevine copy" "$(test -e "$widevine_restore_dest" && echo present || echo absent)" absent
 touch -d "@$(( $(date +%s) - 7200 ))" "$widevine_cache_binary"
 if _widevine_cache_is_reusable "$widevine_cache_binary" "$cache_provenance_tmp" 60 125.0.0.0 "$(printf 'a%.0s' {1..64})"; then
     _assert "expired cache rejects otherwise matching signed provenance" "reusable" "rejected"
 else
     _assert "expired cache rejects otherwise matching signed provenance" "rejected" "rejected"
 fi
-rm -f "$cache_provenance_tmp" "$cache_provenance_tmp.unverified" "$widevine_cache_binary" "$widevine_cache_tampered"
+if _widevine_cache_restore "$widevine_cache_binary" "$widevine_restore_dest" \
+    "$cache_provenance_tmp" 60 125.0.0.0 "$(printf 'a%.0s' {1..64})" >/dev/null; then
+    _assert "restore helper rejects expired cached bytes" "restored" "rejected"
+else
+    _assert "restore helper rejects expired cached bytes" "rejected" "rejected"
+fi
+_assert "expired restore leaves no local Widevine copy" "$(test -e "$widevine_restore_dest" && echo present || echo absent)" absent
+rm -f "$cache_provenance_tmp" "$cache_provenance_tmp.unverified" "$widevine_cache_binary" "$widevine_cache_tampered" "$widevine_restore_dest"
 
 _log "=== unverified FFmpeg opt-in policy ==="
 policy_digest=$(printf 'trusted digest test\n' | sha256sum | awk '{print $1}')

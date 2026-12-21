@@ -374,6 +374,36 @@ _widevine_cache_is_reusable() {
         && _widevine_cache_matches_chrome_package "$metadata_file" "$chrome_version" "$chrome_sha256"
 }
 
+_widevine_cache_restore() {
+    local cache_file="$1"
+    local destination="$2"
+    local metadata_file="$3"
+    local max_age_seconds="$4"
+    local chrome_version="$5"
+    local chrome_sha256="$6"
+    local binary_sha256 provenance
+
+    _cache_is_fresh "$cache_file" "$max_age_seconds" || return 1
+    if ! cp -- "$cache_file" "$destination"; then
+        rm -f -- "$destination"
+        return 1
+    fi
+    binary_sha256=$(sha256sum -- "$destination" | awk '{print $1}') || {
+        rm -f -- "$destination"
+        return 1
+    }
+    if ! _widevine_cache_is_reusable "$destination" "$metadata_file" "$max_age_seconds" \
+        "$chrome_version" "$chrome_sha256"; then
+        rm -f -- "$destination"
+        return 1
+    fi
+    provenance=$(_widevine_cache_provenance "$metadata_file" "$binary_sha256") || {
+        rm -f -- "$destination"
+        return 1
+    }
+    printf '%s\n' "$provenance"
+}
+
 _atomic_cache_copy() {
     # Publish a complete cache entry with same-filesystem rename so readers never
     # observe a partially copied shared cache file.
