@@ -50,21 +50,52 @@ jobs:
           echo "developer=$DEV"    >> "$GITHUB_OUTPUT"
           echo "Stable: $STABLE  Beta: $BETA  Developer: $DEV"
 
-          # Daha önce aynı sürümle release oluşturulmuşsa atla
+          # Continuous release içindeki üç kanalın sürümünü karşılaştır.
           EXISTING=$(gh release list --limit 10 --json tagName \
             --jq '.[].tagName' 2>/dev/null || true)
-          TAG="continuous"
-          if echo "$EXISTING" | grep -qx "$TAG"; then
-            PREV=$(gh release view "$TAG" --json body --jq '.body' 2>/dev/null \
-              | grep -Eo 'stable: [^ ]+' | head -1 | awk '{print $2}' || true)
-            if [ "$PREV" = "$STABLE" ]; then
-              echo "should_build=false" >> "$GITHUB_OUTPUT"
-              echo "Sürüm değişmedi ($STABLE), build atlanıyor."
-            else
-              echo "should_build=true" >> "$GITHUB_OUTPUT"
-            fi
+          if [ "$ARCH" = "aarch64" ]; then
+            TAG="continuous-aarch64"
           else
-            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            TAG="continuous"
+          fi
+          SHOULD_BUILD=true
+          if echo "$EXISTING" | grep -qx "$TAG"; then
+            PREV_BODY=$(gh release view "$TAG" --json body --jq '.body' 2>/dev/null || true)
+            release_version() {
+              local channel="$1"
+              printf '%s\n' "$PREV_BODY" | awk -F'|' -v channel="$channel" '
+                {
+                  key = $2
+                  gsub(/^[[:space:]]+|[[:space:]]+$/, "", key)
+                  if (key == channel) {
+                    value = $3
+                    gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
+                    print value
+                    exit
+                  }
+                }'
+            }
+            PREV_STABLE=$(release_version stable)
+            PREV_BETA=$(release_version beta)
+            PREV_DEVELOPER=$(release_version developer)
+
+            # Önceki biçimdeki stable satırını da okuyarak bir defalık geçişi destekle.
+            if [ -z "$PREV_STABLE" ]; then
+              PREV_STABLE=$(printf '%s\n' "$PREV_BODY" \
+                | grep -Eo 'stable: [^ ]+' | head -1 | awk '{print $2}' || true)
+            fi
+
+            if [ "$PREV_STABLE" = "$STABLE" ] \
+              && [ "$PREV_BETA" = "$BETA" ] \
+              && [ "$PREV_DEVELOPER" = "$DEV" ]; then
+              SHOULD_BUILD=false
+            fi
+          fi
+          echo "should_build=$SHOULD_BUILD" >> "$GITHUB_OUTPUT"
+          if [ "$SHOULD_BUILD" = false ]; then
+            echo "Opera sürümleri değişmedi; build atlanıyor."
+          else
+            echo "En az bir Opera kanalında sürüm değişikliği var; build yapılacak."
           fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -94,13 +125,19 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
-            curl dpkg binutils coreutils findutils
+            curl dpkg binutils coreutils findutils jq
 
       - name: AppImage'ları oluştur
         run: |
           chmod +x opera-builder.sh
-          ARCH="${{ env.ARCH }}" bash opera-builder.sh
+          if [ "$ARCH" = "aarch64" ]; then
+            APPIMAGE_RELEASE_TAG="continuous-aarch64"
+          else
+            APPIMAGE_RELEASE_TAG="continuous"
+          fi
+          ARCH="$ARCH" APPIMAGE_RELEASE_TAG="$APPIMAGE_RELEASE_TAG" bash opera-builder.sh
         env:
+          ARCH: ${{ env.ARCH }}
           GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
 
       - name: Testleri çalıştır
@@ -111,6 +148,9 @@ jobs:
           ls -lh ./*.AppImage
           cat SHA256SUMS
           cat versions.json
+
+      - name: AppImage smoke testleri
+        run: ARCH="${{ env.ARCH }}" bash opera-builder-smoke-test.sh
 
       # AppImage'ları artifact olarak sakla (release'e ek olarak)
       - name: Artifact yükle
@@ -124,7 +164,7 @@ jobs:
             versions.json
           retention-days: 7
 
-  # ── 3. Continuous release'e yükle ────────────────────────────────────────
+  # ── 3. Mimariye özel release'e yükle ─────────────────────────────────────
   release:
     needs: [check-version, build]
     runs-on: ubuntu-latest
@@ -139,8 +179,17 @@ jobs:
           STABLE="${{ needs.check-version.outputs.stable_ver }}"
           BETA="${{ needs.check-version.outputs.beta_ver }}"
           DEV="${{ needs.check-version.outputs.developer_ver }}"
+          if [ "$ARCH" = "aarch64" ]; then
+            TAG="continuous-aarch64"
+            ARCH_LABEL="aarch64 (arm64)"
+          else
+            TAG="continuous"
+            ARCH_LABEL="x86_64 (amd64)"
+          fi
           DATE=$(date -u +"%Y-%m-%d %H:%M UTC")
           BODY="## Opera AppImages — $DATE
+
+          Mimari: $ARCH_LABEL
 
           | Kanal | Versiyon |
           |---|---|
@@ -148,16 +197,14 @@ jobs:
           | beta | $BETA |
           | developer | $DEV |
 
-          Mimariler: x86_64 (amd64), aarch64 (arm64)
-
           \`\`\`
           $(cat SHA256SUMS)
           \`\`\`"
 
-          # Önce mevcut release dosyalarını sil, yenilerini yükle
-          gh release delete continuous --yes 2>/dev/null || true
-          gh release create continuous \
-            --title "Opera AppImages (latest)" \
+          # Her mimari kendi release tag'ini günceller; diğer mimarinin dosyaları korunur.
+          gh release delete "$TAG" --yes 2>/dev/null || true
+          gh release create "$TAG" \
+            --title "Opera AppImages (latest, $ARCH_LABEL)" \
             --notes "$BODY" \
             --prerelease \
             ./*.AppImage \

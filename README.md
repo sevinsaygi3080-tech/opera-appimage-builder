@@ -6,12 +6,12 @@ Opera tarayıcısının üç kanalını (`stable`, `beta`, `developer`) resmi `.
 
 ```
 curl  dpkg-deb  grep  sed  sort  find
-basename  readlink  dd  od  awk  head  tail
+basename  readlink  dd  od  awk  head  tail  readelf  jq  sha256sum
 ```
 
 Debian/Ubuntu'da tek satır:
 ```bash
-sudo apt-get install -y curl dpkg binutils coreutils findutils
+sudo apt-get install -y curl dpkg binutils coreutils findutils jq
 ```
 
 ## Kullanım
@@ -40,10 +40,10 @@ OPERA_CACHE_DIR=/var/cache/opera-builder bash opera-builder.sh
 
 ```bash
 bash opera-builder-test.sh
-# → 6 geçti, 0 başarısız
+# → 10 geçti, 0 başarısız
 ```
 
-Testler indirme yapmaz; `_ver_sort`, `_safe_move`, `_verify_elf` fonksiyonlarını doğrular.
+`opera-builder-test.sh` indirme yapmayan birim testleridir. CI ayrıca oluşturulan her AppImage'ı hedef mimari açısından doğrular ve FUSE gerektirmeyen extract-and-run modunda headless `--version` başlatma testi yapar (`opera-builder-smoke-test.sh`).
 
 ## CI (GitHub Actions)
 
@@ -52,7 +52,7 @@ Testler indirme yapmaz; `_ver_sort`, `_safe_move`, `_verify_elf` fonksiyonların
 1. Opera sunucusundan sürüm kontrol eder — değişmediyse build atlanır.
 2. `.cache/opera-builder` önbelleğini geri yükler (Chrome 145 MB yeniden indirilmez).
 3. `opera-builder.sh` çalıştırır, testleri geçer.
-4. `continuous` release'e AppImage + zsync + SHA256SUMS + versions.json yükler.
+4. Mimariye özel release tag'ine AppImage + zsync + SHA256SUMS + versions.json yükler (`x86_64`: `continuous`, `aarch64`: `continuous-aarch64`).
 
 Manuel tetiklemek için:
 ```
@@ -64,10 +64,14 @@ GitHub → Actions → Build Opera AppImages → Run workflow
 | Değişken | Varsayılan | Açıklama |
 |---|---|---|
 | `ARCH` | `uname -m` | Hedef mimari: `x86_64` veya `aarch64` |
-| `WORK_DIR` | `./tmp/build-<id>` | Geçici build dizini |
-| `OPERA_CACHE_DIR` | `./.cache/opera-builder` | Widevine ve FFmpeg önbelleği |
+| `WORK_DIR` | `./tmp/build-<id>` | Build dizini; elle belirtilirse otomatik silinmez |
+| `OPERA_CACHE_DIR` | `./.cache/opera-builder` | Mimariye özel alt dizinleri olan Widevine ve FFmpeg önbellek kökü |
 | `LIBFFMPEG_URL` | (otomatik) | FFmpeg URL'sini elle geçersiz kıl |
+| `LIBFFMPEG_SHA256` | (GitHub release API'den otomatik) | Özel FFmpeg URL'si için beklenen SHA-256 özeti |
 | `GITHUB_REPOSITORY_OWNER` | `ivan-hc` | zsync güncelleme URL'si için sahip adı |
+| `APPIMAGE_RELEASE_TAG` | Mimariye göre: `continuous` / `continuous-aarch64` | zsync güncelleme metadata'sının release tag'i; gerektiğinde elle geçersiz kılınabilir |
+
+`appimagetool` ve otomatik GitHub FFmpeg indirmeleri GitHub Releases API'sindeki SHA-256 özetiyle doğrulanır. Özel `LIBFFMPEG_URL` kullanırken `LIBFFMPEG_SHA256` da belirtin. AUR fallback'i upstream digest sağlamadığından yalnızca mimari doğrulaması yapar ve uyarı verir.
 
 ## Önbellek
 
@@ -75,8 +79,12 @@ GitHub → Actions → Build Opera AppImages → Run workflow
 
 ```
 .cache/opera-builder/
-├── libwidevinecdm.so   ← Chrome'dan çıkarılır, saklanır
-└── libffmpeg.so        ← GitHub API'den indirilir, saklanır
+├── x86_64/
+│   ├── libwidevinecdm.so   ← x86_64 Chrome'dan çıkarılır
+│   └── libffmpeg.so        ← x86_64 Opera ile uyumlu FFmpeg
+└── aarch64/
+    ├── libwidevinecdm.so   ← ARM64 Chrome'dan çıkarılır
+    └── libffmpeg.so        ← ARM64 Opera ile uyumlu FFmpeg
 ```
 
 Önbelleği sıfırlamak için dizini sil:

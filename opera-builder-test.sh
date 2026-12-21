@@ -4,6 +4,11 @@
 set -euo pipefail
 
 SCRIPT_DIR=$(CDPATH= cd "$(dirname "$0")" && pwd)
+case "$(uname -m)" in
+    x86_64) APPIMAGE_ARCH=x86_64 ;;
+    aarch64|arm64) APPIMAGE_ARCH=aarch64 ;;
+    *) printf 'Unsupported test architecture: %s\n' "$(uname -m)" >&2; exit 1 ;;
+esac
 
 # Loglama
 _log()  { printf '[INFO]  %s\n' "$*"; }
@@ -59,6 +64,29 @@ _verify_elf() {
     [ "$magic" = "7f454c46" ] || _die "Not a valid ELF binary: $file"
 }
 
+_verify_elf_arch() {
+    local file="$1"
+    local machine
+    _verify_elf "$file"
+    machine=$(LC_ALL=C readelf -h "$file" 2>/dev/null \
+        | sed -n 's/^[[:space:]]*Machine:[[:space:]]*//p' | head -n 1) \
+        || _die "Could not read ELF architecture: $file"
+    case "$APPIMAGE_ARCH:$machine" in
+        x86_64:*X86-64*|aarch64:*AArch64*) ;;
+        *) _die "Unexpected ELF architecture '$machine' for $APPIMAGE_ARCH: $file" ;;
+    esac
+}
+
+_sha256_matches() {
+    local file="$1"
+    local expected="${2#sha256:}"
+    local actual
+    expected="${expected,,}"
+    [[ "$expected" =~ ^[[:xdigit:]]{64}$ ]] || return 2
+    actual=$(sha256sum -- "$file" | awk '{print $1}') || return 2
+    [ "$actual" = "$expected" ]
+}
+
 # ---- TESTLER ----
 
 _log "=== _ver_sort ==="
@@ -93,6 +121,39 @@ else
     _assert "ELF olmayan reddedildi" "ret" "ret"
 fi
 rm -f "$bad_tmp"
+
+_log "=== _verify_elf_arch ==="
+if _verify_elf_arch /bin/bash 2>/dev/null; then
+    _assert "doğru ELF mimarisi kabul edildi" "ok" "ok"
+else
+    _assert "doğru ELF mimarisi kabul edildi" "fail" "ok"
+fi
+
+actual_arch="$APPIMAGE_ARCH"
+if [ "$APPIMAGE_ARCH" = x86_64 ]; then APPIMAGE_ARCH=aarch64; else APPIMAGE_ARCH=x86_64; fi
+if _verify_elf_arch /bin/bash 2>/dev/null; then
+    _assert "yanlış ELF mimarisi reddedildi" "kabul" "ret"
+else
+    _assert "yanlış ELF mimarisi reddedildi" "ret" "ret"
+fi
+APPIMAGE_ARCH="$actual_arch"
+
+_log "=== SHA-256 ==="
+digest_tmp=$(mktemp)
+printf 'checksum test payload\n' > "$digest_tmp"
+digest=$(sha256sum "$digest_tmp" | awk '{print $1}')
+if _sha256_matches "$digest_tmp" "$digest" \
+    && _sha256_matches "$digest_tmp" "sha256:${digest^^}"; then
+    _assert "doğru SHA-256 özeti kabul edildi" "ok" "ok"
+else
+    _assert "doğru SHA-256 özeti kabul edildi" "fail" "ok"
+fi
+if _sha256_matches "$digest_tmp" "$(printf '%064d' 0)"; then
+    _assert "yanlış SHA-256 özeti reddedildi" "kabul" "ret"
+else
+    _assert "yanlış SHA-256 özeti reddedildi" "ret" "ret"
+fi
+rm -f "$digest_tmp"
 
 # ---- SONUÇ ----
 printf '\n%d geçti, %d başarısız\n' "$pass" "$fail"

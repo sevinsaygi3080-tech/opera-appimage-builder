@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # opera-builder.sh - Opera AppImage Builder
-# Versiyon: 2.1
-# Son düzenleme: 2026-12-01
+# Versiyon: 2.5
+# Son düzenleme: 2026-12-21
 
 set -Eeuo pipefail
 set -o errtrace
@@ -12,7 +12,14 @@ SCRIPT_ROOT=$(CDPATH= cd "$(dirname "$0")" && pwd)
 
 # Paralel çalışmaya dayanıklı benzersiz build ID.
 BUILD_ID="${$}_$(date +%s)"
-WORK_DIR="${WORK_DIR:-${SCRIPT_ROOT}/tmp/build-${BUILD_ID}}"
+# Otomatik oluşturulan geçici dizin temizlenir; kullanıcı tarafından belirtilen
+# WORK_DIR asla otomatik silinmez.
+if [ -n "${WORK_DIR:-}" ]; then
+    WORK_DIR_IS_TEMP=0
+else
+    WORK_DIR="${SCRIPT_ROOT}/tmp/build-${BUILD_ID}"
+    WORK_DIR_IS_TEMP=1
+fi
 APPIMAGE_OWNER="${GITHUB_REPOSITORY_OWNER:-ivan-hc}"
 
 # Mimari — dışarıdan geçersiz kılınabilir: ARCH=arm64 bash opera-builder.sh
@@ -24,7 +31,7 @@ case "$ARCH" in
         APPIMAGE_ARCH="x86_64"
         WIDEVINE_PLATFORM="linux_x64"
         CHROME_DEB_URL="https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb"
-        APPIMAGETOOL_URL="https://github.com/pkgforge-dev/appimagetool/releases/latest/download/appimagetool-x86_64-linux"
+        APPIMAGETOOL_ASSET="appimagetool-x86_64-linux"
         ;;
     aarch64|arm64)
         ARCH="aarch64"
@@ -32,7 +39,7 @@ case "$ARCH" in
         APPIMAGE_ARCH="aarch64"
         WIDEVINE_PLATFORM="linux_arm64"
         CHROME_DEB_URL="https://dl.google.com/linux/direct/google-chrome-stable_current_arm64.deb"
-        APPIMAGETOOL_URL="https://github.com/pkgforge-dev/appimagetool/releases/latest/download/appimagetool-aarch64-linux"
+        APPIMAGETOOL_ASSET="appimagetool-aarch64-linux"
         ;;
     *)
         printf 'Unsupported architecture: %s (supported: x86_64, aarch64)\n' "$ARCH" >&2
@@ -40,9 +47,18 @@ case "$ARCH" in
         ;;
 esac
 
-# Kalıcı önbellek: Widevine ve FFmpeg sürümler arası yeniden indirilmez.
-# OPERA_CACHE_DIR ile dışarıdan geçersiz kılınabilir (örn. CI cache dizini).
-CACHE_DIR="${OPERA_CACHE_DIR:-${SCRIPT_ROOT}/.cache/opera-builder}"
+if [ -z "${APPIMAGE_RELEASE_TAG:-}" ]; then
+    if [ "$APPIMAGE_ARCH" = "aarch64" ]; then
+        APPIMAGE_RELEASE_TAG="continuous-aarch64"
+    else
+        APPIMAGE_RELEASE_TAG="continuous"
+    fi
+fi
+
+# Kalıcı önbellek: mimariye özel alt dizinler yanlış ELF mimarisinin
+# kullanılmasını önler. OPERA_CACHE_DIR önbellek kökünü belirler.
+CACHE_BASE_DIR="${OPERA_CACHE_DIR:-${SCRIPT_ROOT}/.cache/opera-builder}"
+CACHE_DIR="${CACHE_BASE_DIR}/${APPIMAGE_ARCH}"
 mkdir -p "$CACHE_DIR" || true   # önbellek oluşturulamazsa devam et, WORK_DIR fallback
 
 _die() {
@@ -62,7 +78,7 @@ require_cmd() {
     command -v "$1" >/dev/null 2>&1 || _die "Required command not found: $1"
 }
 
-for cmd in curl grep sed sort tail head find dpkg-deb basename readlink dd od awk; do
+for cmd in curl grep sed sort tail head find dpkg-deb basename readlink dd od awk readelf jq sha256sum; do
     require_cmd "$cmd"
 done
 
@@ -90,15 +106,53 @@ _download_file() {
     mv "$tmp" "$target" || _die "Could not move $tmp to $target"
 }
 
+_github_release_asset() {
+    local repository="$1"
+    local asset_name="$2"
+    local release_json url digest
+
+    release_json=$(curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors \
+        --connect-timeout 15 --max-time 60 \
+        "https://api.github.com/repos/${repository}/releases/latest") || return 1
+    url=$(printf '%s' "$release_json" \
+        | jq -er --arg name "$asset_name" \
+            '[.assets[] | select(.name == $name)][0].browser_download_url // empty') || return 1
+    digest=$(printf '%s' "$release_json" \
+        | jq -er --arg name "$asset_name" \
+            '[.assets[] | select(.name == $name)][0].digest // empty') || return 1
+    [[ "$digest" =~ ^sha256:[[:xdigit:]]{64}$ ]] || return 1
+
+    printf '%s\t%s\n' "$url" "${digest#sha256:}"
+}
+
+_sha256_matches() {
+    local file="$1"
+    local expected="${2#sha256:}"
+    local actual
+    expected="${expected,,}"
+    [[ "$expected" =~ ^[[:xdigit:]]{64}$ ]] || return 2
+    actual=$(sha256sum -- "$file" | awk '{print $1}') || return 2
+    [ "$actual" = "$expected" ]
+}
+
+_verify_sha256() {
+    local file="$1"
+    local expected="$2"
+    _sha256_matches "$file" "$expected" \
+        || _die "SHA-256 verification failed for $file"
+}
+
 shopt -s nullglob
 mkdir -p "$WORK_DIR" || _die "Cannot create working directory: $WORK_DIR"
 cd "$WORK_DIR" || _die "Cannot change to working directory: $WORK_DIR"
 
 # Başarılı veya başarısız çıkışta geçici dizini temizle
 _cleanup() {
-    if [ -d "$WORK_DIR" ]; then
-        _log "Cleaning up $WORK_DIR"
-        rm -rf "$WORK_DIR"
+    if [ "$WORK_DIR_IS_TEMP" -eq 1 ] && [ -d "$WORK_DIR" ]; then
+        _log "Cleaning up temporary build directory $WORK_DIR"
+        rm -rf -- "$WORK_DIR"
+    elif [ "$WORK_DIR_IS_TEMP" -eq 0 ]; then
+        _log "Keeping user-specified WORK_DIR: $WORK_DIR"
     fi
 }
 trap _cleanup EXIT
@@ -111,13 +165,36 @@ _verify_elf() {
     [ "$magic" = "7f454c46" ] || _die "File does not look like a valid ELF binary: $file"
 }
 
+_verify_elf_arch() {
+    local file="$1"
+    local machine
+    _verify_elf "$file"
+    machine=$(LC_ALL=C readelf -h "$file" 2>/dev/null \
+        | sed -n 's/^[[:space:]]*Machine:[[:space:]]*//p' | head -n 1) \
+        || _die "Could not read ELF architecture: $file"
+
+    case "$APPIMAGE_ARCH:$machine" in
+        x86_64:*X86-64*|aarch64:*AArch64*) ;;
+        *) _die "Unexpected ELF architecture '$machine' for $APPIMAGE_ARCH: $file" ;;
+    esac
+}
+
+appimagetool_metadata=$(_github_release_asset pkgforge-dev/appimagetool "$APPIMAGETOOL_ASSET") \
+    || _die "Could not resolve appimagetool release URL and SHA-256 digest"
+IFS=$'\t' read -r APPIMAGETOOL_URL APPIMAGETOOL_SHA256 <<< "$appimagetool_metadata"
+
+if [ -s ./appimagetool ] && [ -x ./appimagetool ] \
+    && ! _sha256_matches ./appimagetool "$APPIMAGETOOL_SHA256"; then
+    _warn "Cached appimagetool does not match the current release digest; downloading again."
+    rm -f -- ./appimagetool
+fi
+
 if [ ! -s ./appimagetool ] || [ ! -x ./appimagetool ]; then
     _download_file "$APPIMAGETOOL_URL" "$WORK_DIR/appimagetool"
-    _verify_elf "$WORK_DIR/appimagetool"
-    chmod a+x "$WORK_DIR/appimagetool" || _die "Could not make appimagetool executable"
-else
-    _verify_elf "$WORK_DIR/appimagetool"
 fi
+_verify_sha256 ./appimagetool "$APPIMAGETOOL_SHA256"
+_verify_elf_arch ./appimagetool
+chmod a+x ./appimagetool || _die "Could not make appimagetool executable"
 
 if [ ! -s ./libwidevinecdm.so ]; then
     cached_widevine="$CACHE_DIR/libwidevinecdm.so"
@@ -167,28 +244,25 @@ if [ ! -s ./libwidevinecdm.so ]; then
     fi
 fi
 
+_verify_elf_arch ./libwidevinecdm.so
+
 if [ ! -s ./libffmpeg.so ]; then
     cached_ffmpeg="$CACHE_DIR/libffmpeg.so"
+    LIBFFMPEG_URL="${LIBFFMPEG_URL:-}"
+    LIBFFMPEG_SHA256="${LIBFFMPEG_SHA256:-}"
 
-    if [ -s "$cached_ffmpeg" ]; then
-        _log "Using cached FFmpeg: $cached_ffmpeg"
-        cp "$cached_ffmpeg" ./libffmpeg.so || _die "Could not copy cached FFmpeg"
-    else
-        LIBFFMPEG_URL="${LIBFFMPEG_URL:-}"
-
-        if [ -z "$LIBFFMPEG_URL" ]; then
-            LIBFFMPEG_URL=""
-
-            # 1. Önce GitHub API'den doğrudan çek (hızlı, kararlı)
-            LIBFFMPEG_URL=$(curl -fsSL --retry 3 --connect-timeout 10 --max-time 30 \
-                "https://api.github.com/repos/ModLabsCC/chromium-ffmpeg-prebuilt/releases/latest" \
-                2>/dev/null \
-                | grep -Eo '"browser_download_url": *"[^"]+libffmpeg\.so[^"]*"' \
-                | grep -Eo 'https?://[^"]+' \
-                | head -n 1 || true)
-
-            # 2. Fallback: AUR SRCINFO'dan çek
-            if [ -z "$LIBFFMPEG_URL" ]; then
+    if [ -z "$LIBFFMPEG_URL" ]; then
+        if ffmpeg_metadata=$(_github_release_asset ModLabsCC/chromium-ffmpeg-prebuilt libffmpeg.so); then
+            release_ffmpeg_sha256=""
+            IFS=$'\t' read -r LIBFFMPEG_URL release_ffmpeg_sha256 <<< "$ffmpeg_metadata"
+            if [ -z "$LIBFFMPEG_SHA256" ]; then
+                LIBFFMPEG_SHA256="$release_ffmpeg_sha256"
+            fi
+        else
+            if [ -s "$cached_ffmpeg" ]; then
+                _warn "Could not obtain the upstream FFmpeg digest; considering cached copy without cryptographic verification."
+            else
+                # Fallback: AUR SRCINFO. This source does not expose a GitHub asset digest.
                 for aurl in \
                     "https://aur.archlinux.org/cgit/aur.git/plain/.SRCINFO?h=opera" \
                     "https://aur.archlinux.org/cgit/aur.git/plain/.SRCINFO?h=opera-beta" \
@@ -202,20 +276,49 @@ if [ ! -s ./libffmpeg.so ]; then
                         | head -n 1 || true)
 
                     if [ -n "$LIBFFMPEG_URL" ]; then
-                        _warn "GitHub API failed; using AUR fallback for libffmpeg.so"
+                        _warn "Using AUR FFmpeg fallback; set LIBFFMPEG_SHA256 to enable digest verification."
                         break
                     fi
                 done
             fi
         fi
+    fi
 
+    if [ -s "$cached_ffmpeg" ]; then
+        if [ -n "$LIBFFMPEG_SHA256" ]; then
+            if _sha256_matches "$cached_ffmpeg" "$LIBFFMPEG_SHA256"; then
+                _log "Using digest-verified FFmpeg cache: $cached_ffmpeg"
+                cp "$cached_ffmpeg" ./libffmpeg.so || _die "Could not copy cached FFmpeg"
+            else
+                _warn "Cached FFmpeg is stale or has a different digest; downloading current asset."
+            fi
+        else
+            _warn "Using FFmpeg cache without an upstream SHA-256 digest."
+            cp "$cached_ffmpeg" ./libffmpeg.so || _die "Could not copy cached FFmpeg"
+        fi
+    fi
+
+    if [ ! -s ./libffmpeg.so ]; then
         [ -n "$LIBFFMPEG_URL" ] || _die "Could not find libffmpeg.so URL. Set LIBFFMPEG_URL manually."
-
-        _download_file "$LIBFFMPEG_URL" "$WORK_DIR/libffmpeg.so"
-        cp "$WORK_DIR/libffmpeg.so" "$cached_ffmpeg" 2>/dev/null \
+        _download_file "$LIBFFMPEG_URL" "$WORK_DIR/libffmpeg.download"
+        if [ -n "$LIBFFMPEG_SHA256" ]; then
+            _verify_sha256 "$WORK_DIR/libffmpeg.download" "$LIBFFMPEG_SHA256"
+        else
+            _warn "FFmpeg download has no expected SHA-256 digest; validating ELF architecture only."
+        fi
+        mv "$WORK_DIR/libffmpeg.download" ./libffmpeg.so \
+            || _die "Could not install downloaded FFmpeg library"
+        cp ./libffmpeg.so "$cached_ffmpeg" 2>/dev/null \
             && _log "FFmpeg cached to $cached_ffmpeg" || true
     fi
 fi
+
+if [ -n "${LIBFFMPEG_SHA256:-}" ] && [ -s ./libffmpeg.so ]; then
+    _verify_sha256 ./libffmpeg.so "$LIBFFMPEG_SHA256"
+elif [ -s ./libffmpeg.so ]; then
+    _warn "libffmpeg.so has no expected SHA-256 digest; only ELF architecture will be checked."
+fi
+_verify_elf_arch ./libffmpeg.so
 
 _safe_move() {
     # Farklı dosya sistemlerinde mv atomik değildir (#8).
@@ -433,7 +536,7 @@ EOF
     local appimage_name="Opera-Web-Browser-${channel}-${version}-${APPIMAGE_ARCH}.AppImage"
 
     APPIMAGE_ARCH="$APPIMAGE_ARCH" VERSION="$version" "$WORK_DIR/appimagetool" \
-        -u "gh-releases-zsync|$APPIMAGE_OWNER|Opera-appimage|continuous|*-${channel}-*${APPIMAGE_ARCH}.AppImage.zsync" \
+        -u "gh-releases-zsync|$APPIMAGE_OWNER|Opera-appimage|${APPIMAGE_RELEASE_TAG}|*-${channel}-*${APPIMAGE_ARCH}.AppImage.zsync" \
         -n "$appimage_name" \
         "$appdir" \
         || _die "appimagetool failed for Opera $channel"
