@@ -47,7 +47,8 @@ jobs:
             local channel="$1"
             local deb_arch="$2"
             local listing
-            listing=$(curl -fsSL --retry 3 --max-time 30 \
+            listing=$(curl -fsSL --proto '=https' --proto-redir '=https' \
+              --retry 3 --max-time 30 \
               "https://deb.opera.com/opera-${channel}/pool/non-free/o/opera-${channel}/")
             printf '%s\n' "$listing" \
               | grep -Eo "href=\"opera-${channel}_[^\"]+_${deb_arch}\\.deb\"" \

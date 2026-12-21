@@ -108,7 +108,8 @@ _download_file() {
     local tmp="${target}.part"
 
     rm -f "$tmp"
-    if ! curl -fL --retry 5 --retry-delay 2 --retry-all-errors \
+    if ! curl -fL --proto '=https' --proto-redir '=https' \
+        --retry 5 --retry-delay 2 --retry-all-errors \
         --connect-timeout 15 --max-time 300 -C - -o "$tmp" "$url"; then
         _die "Could not download $url"
     fi
@@ -185,7 +186,8 @@ _github_release_asset() {
     local asset_name="$2"
     local release_json url digest
 
-    release_json=$(curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors \
+    release_json=$(curl -fsSL --proto '=https' --proto-redir '=https' \
+        --retry 3 --retry-delay 2 --retry-all-errors \
         --connect-timeout 15 --max-time 60 \
         "https://api.github.com/repos/${repository}/releases/latest") || return 1
     url=$(printf '%s' "$release_json" \
@@ -396,7 +398,8 @@ if [ ! -s ./libffmpeg.so ]; then
                     "https://aur.archlinux.org/cgit/aur.git/plain/.SRCINFO?h=opera-beta" \
                     "https://aur.archlinux.org/cgit/aur.git/plain/.SRCINFO?h=opera-developer"; do
 
-                    srcinfo=$(curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors \
+                    srcinfo=$(curl -fsSL --proto '=https' --proto-redir '=https' \
+                        --retry 5 --retry-delay 2 --retry-all-errors \
                         --connect-timeout 15 --max-time 300 "$aurl" 2>/dev/null) || continue
 
                     LIBFFMPEG_URL=$(printf '%s\n' "$srcinfo" \
