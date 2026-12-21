@@ -95,7 +95,8 @@ jobs:
             listing=$(curl -fsSL --proto '=https' --proto-redir '=https' \
               --retry 3 --retry-delay 2 --retry-all-errors \
               --connect-timeout 15 --max-time 60 \
-              https://dl.google.com/linux/chrome/deb/pool/main/g/google-chrome-stable/)
+              https://dl.google.com/linux/chrome/deb/pool/main/g/google-chrome-stable/) \
+              || { echo "Could not fetch Google Chrome package listing for $deb_arch." >&2; return 1; }
             version=$(chrome_version_from_listing "$listing" "$deb_arch")
             [ -n "$version" ] || { echo "Could not determine latest Google Chrome package for $deb_arch." >&2; return 1; }
             printf '%s\n' "$version"
@@ -170,14 +171,15 @@ jobs:
           # No-publish builds still need the same versioned cache namespace as
           # release builds, but do not need release comparisons or FFmpeg lookup.
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$DISPATCH_PUBLISH" = false ]; then
+            echo "::notice::Resolving versioned cache inputs for no-publish architecture $DISPATCH_ARCH."
             case "$DISPATCH_ARCH" in
               x86_64)
-                cache_stable=$(fetch_latest stable amd64)
-                cache_chrome=$(fetch_latest_chrome amd64)
+                cache_stable=$(fetch_latest stable amd64) || { echo "::error::Could not resolve Opera stable for amd64."; exit 1; }
+                cache_chrome=$(fetch_latest_chrome amd64) || { echo "::error::Could not resolve Chrome stable for amd64."; exit 1; }
                 ;;
               aarch64)
-                cache_stable=$(fetch_latest stable arm64)
-                cache_chrome=$(fetch_latest_chrome arm64)
+                cache_stable=$(fetch_latest stable arm64) || { echo "::error::Could not resolve Opera stable for arm64."; exit 1; }
+                cache_chrome=$(fetch_latest_chrome arm64) || { echo "::error::Could not resolve Chrome stable for arm64."; exit 1; }
                 ;;
               *)
                 echo "Unsupported dispatch architecture: $DISPATCH_ARCH" >&2
