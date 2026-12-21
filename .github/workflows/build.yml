@@ -21,6 +21,11 @@ permissions:
 env:
   ARCH: ${{ github.event.inputs.arch || 'x86_64' }}
 
+# Serialize per architecture so concurrent runs cannot delete/recreate the same release together.
+concurrency:
+  group: opera-appimage-${{ github.event.inputs.arch || 'x86_64' }}
+  cancel-in-progress: false
+
 jobs:
   # ── 1. Mevcut release sürümünü Opera sunucusundan kontrol et ──────────────
   check-version:
