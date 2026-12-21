@@ -69,6 +69,25 @@ _assert "eşzamanlı taşınan kaynaklar kaldırıldı" "$source_count" "0"
 rm -rf "$concurrent_root"
 rm -rf "$t_dst"
 
+_log "=== _atomic_cache_copy ==="
+cache_race=$(mktemp -d)
+printf 'cache payload from writer one\n' > "$cache_race/one"
+printf 'cache payload from writer two\n' > "$cache_race/two"
+_atomic_cache_copy "$cache_race/one" "$cache_race/shared" & cache_pid1=$!
+_atomic_cache_copy "$cache_race/two" "$cache_race/shared" & cache_pid2=$!
+wait "$cache_pid1" && cache_status1=0 || cache_status1=$?
+wait "$cache_pid2" && cache_status2=0 || cache_status2=$?
+_assert "eşzamanlı önbellek yazımları başarılı" "$((cache_status1 + cache_status2))" "0"
+cache_content=$(cat "$cache_race/shared")
+case "$cache_content" in
+    "cache payload from writer one"|"cache payload from writer two")
+        _assert "önbellek hedefi kısmi değil" "ok" "ok" ;;
+    *) _assert "önbellek hedefi kısmi değil" "bad" "ok" ;;
+esac
+cache_parts=$(find "$cache_race" -maxdepth 1 -name 'shared.tmp.*' -print | wc -l | tr -d ' ')
+_assert "önbellek geçici dosyası kalmadı" "$cache_parts" "0"
+rm -rf "$cache_race"
+
 _log "=== _verify_elf ==="
 elf_tmp=$(mktemp)
 printf '\x7fELF\x00\x00' > "$elf_tmp"

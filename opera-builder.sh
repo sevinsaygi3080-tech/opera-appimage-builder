@@ -229,8 +229,9 @@ if [ ! -s ./libwidevinecdm.so ]; then
         fi
 
         # Önbelleğe kaydet
-        cp "$widevine" "$cached_widevine" 2>/dev/null \
-            && _log "Widevine cached to $cached_widevine" || true
+        _atomic_cache_copy "$widevine" "$cached_widevine" \
+            && _log "Widevine cached to $cached_widevine" \
+            || _warn "Could not update Widevine cache at $cached_widevine"
     fi
 fi
 
@@ -301,8 +302,9 @@ if [ ! -s ./libffmpeg.so ]; then
         fi
         mv "$WORK_DIR/libffmpeg.download" ./libffmpeg.so \
             || _die "Could not install downloaded FFmpeg library"
-        cp ./libffmpeg.so "$cached_ffmpeg" 2>/dev/null \
-            && _log "FFmpeg cached to $cached_ffmpeg" || true
+        _atomic_cache_copy ./libffmpeg.so "$cached_ffmpeg" \
+            && _log "FFmpeg cached to $cached_ffmpeg" \
+            || _warn "Could not update FFmpeg cache at $cached_ffmpeg"
     fi
 fi
 

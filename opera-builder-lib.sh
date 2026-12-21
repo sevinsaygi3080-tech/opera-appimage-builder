@@ -75,6 +75,25 @@ _require_sha256_or_opt_in() {
     esac
 }
 
+_atomic_cache_copy() {
+    # Publish a complete cache entry with same-filesystem rename so readers never
+    # observe a partially copied shared cache file.
+    local src="$1"
+    local dst="$2"
+    local tmp
+
+    mkdir -p "$(dirname "$dst")" || return 1
+    tmp=$(mktemp "${dst}.tmp.XXXXXX") || return 1
+    if ! cp -- "$src" "$tmp" || [ ! -s "$tmp" ]; then
+        rm -f -- "$tmp"
+        return 1
+    fi
+    if ! mv -f -- "$tmp" "$dst"; then
+        rm -f -- "$tmp"
+        return 1
+    fi
+}
+
 _safe_move() {
     # Cross-filesystem mv is not guaranteed to be atomic: copy, finalize, then remove.
     local src="$1"
