@@ -3,7 +3,11 @@
 set -euo pipefail
 
 SCRIPT_DIR=$(CDPATH= cd "$(dirname "$0")" && pwd)
-ARCH=x86_64
+ARCH="${1:-x86_64}"
+case "$ARCH" in
+    x86_64|aarch64) ;;
+    *) printf 'Unsupported artifact-test architecture: %s\n' "$ARCH" >&2; exit 2 ;;
+esac
 fixture=$(mktemp -d)
 trap 'rm -rf -- "$fixture"' EXIT
 mkdir -p "$fixture/verifier-source"
@@ -59,32 +63,34 @@ printf '{invalid json\n' > "$fixture/versions.json"
 expect_rejection 'malformed versions.json'
 cp "$fixture/valid-versions.json" "$fixture/versions.json"
 
-python3 - "$fixture/versions.json" <<'PY'
+python3 - "$fixture/versions.json" "$ARCH" <<'PY'
 import json
 import sys
 from pathlib import Path
 path = Path(sys.argv[1])
+arch = sys.argv[2]
 data = json.loads(path.read_text(encoding="utf-8"))
-data["arch"] = "aarch64"
+data["arch"] = "aarch64" if arch == "x86_64" else "x86_64"
 path.write_text(json.dumps(data), encoding="utf-8")
 PY
 expect_rejection 'architecture mismatch'
 cp "$fixture/valid-versions.json" "$fixture/versions.json"
 
-python3 - "$fixture" <<'PY'
+python3 - "$fixture" "$ARCH" <<'PY'
 import hashlib
 import json
 import sys
 from pathlib import Path
 root = Path(sys.argv[1])
+arch = sys.argv[2]
 path = root / "versions.json"
 data = json.loads(path.read_text(encoding="utf-8"))
-data["arch"] = "x86_64"
+data["arch"] = arch
 data["channels"]["stable"]["sha256"] = "0" * 64
 path.write_text(json.dumps(data), encoding="utf-8")
 checksums = []
 for channel in ("stable", "beta", "developer"):
-    filename = f"Opera-Web-Browser-{channel}-1.2.3.4-x86_64.AppImage"
+    filename = f"Opera-Web-Browser-{channel}-1.2.3.4-{arch}.AppImage"
     digest = hashlib.sha256((root / filename).read_bytes()).hexdigest()
     checksums.append(f"{digest}  {filename}")
 (root / "SHA256SUMS").write_text("\n".join(checksums) + "\n", encoding="utf-8")
@@ -93,12 +99,13 @@ expect_rejection 'versions.json digest mismatch'
 cp "$fixture/valid-versions.json" "$fixture/versions.json"
 cp "$fixture/valid-SHA256SUMS" "$fixture/SHA256SUMS"
 
-python3 - "$fixture" <<'PY'
+python3 - "$fixture" "$ARCH" <<'PY'
 import hashlib
 import sys
 from pathlib import Path
 root = Path(sys.argv[1])
-filename = "Opera-Web-Browser-extra-1.2.3.4-x86_64.AppImage"
+arch = sys.argv[2]
+filename = f"Opera-Web-Browser-extra-1.2.3.4-{arch}.AppImage"
 (root / filename).write_bytes(b"unexpected artifact\n")
 (root / "SHA256SUMS").write_text(
     (root / "SHA256SUMS").read_text(encoding="utf-8")

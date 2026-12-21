@@ -42,4 +42,6 @@ jobs:
         run: bash opera-builder-smoke-test-checks.sh
 
       - name: Release artifact verification tests
-        run: bash opera-builder-artifact-test.sh
+        run: |
+          bash opera-builder-artifact-test.sh x86_64
+          bash opera-builder-artifact-test.sh aarch64
