@@ -56,6 +56,8 @@ bash opera-builder-test.sh
 3. `opera-builder.sh` çalıştırır, testleri geçer.
 4. Mimariye özel release tag'ine AppImage + zsync + SHA256SUMS + versions.json yükler (`x86_64`: `continuous`, `aarch64`: `continuous-aarch64`).
 
+Workflow, Ubuntu 24.04 runner'larını ve kullanılan GitHub Actions'ları tam commit SHA'larıyla sabitler. `GITHUB_TOKEN` için varsayılan izin yalnızca `contents: read`; `contents: write` sadece release yayımlama işinde verilir.
+
 Manuel tetiklemek için:
 ```
 GitHub → Actions → Build Opera AppImages → Run workflow

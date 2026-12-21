@@ -15,7 +15,7 @@ on:
     - cron: "0 6 * * *"
 
 permissions:
-  contents: write
+  contents: read
 
 # Manual runs and schedules with the same dispatch default share a queue.
 concurrency:
@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   check-version:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       x86_stable: ${{ steps.ver.outputs.x86_stable }}
       x86_beta: ${{ steps.ver.outputs.x86_beta }}
@@ -138,14 +138,14 @@ jobs:
       fail-fast: false
       matrix:
         arch: ${{ github.event_name == 'schedule' && fromJSON('["x86_64","aarch64"]') || fromJSON(format('["{0}"]', github.event.inputs.arch || 'x86_64')) }}
-    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Önbelleği geri yükle
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .cache/opera-builder
           key: opera-builder-cache-${{ matrix.arch }}-${{ matrix.arch == 'aarch64' && needs.check-version.outputs.arm_stable || needs.check-version.outputs.x86_stable }}
@@ -184,7 +184,7 @@ jobs:
         run: ARCH="${{ matrix.arch }}" bash opera-builder-smoke-test.sh
 
       - name: Artifact yükle
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: opera-appimages-${{ matrix.arch }}
           path: |
@@ -203,10 +203,12 @@ jobs:
     concurrency:
       group: opera-appimage-release-${{ matrix.arch }}
       cancel-in-progress: false
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - name: Artifact'ı indir
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: opera-appimages-${{ matrix.arch }}
 
