@@ -16,6 +16,23 @@ if [ "${#appimages[@]}" -eq 0 ]; then
     exit 1
 fi
 
+if [ ! -s ./SHA256SUMS ]; then
+    printf 'SHA256SUMS is missing or empty.\n' >&2
+    exit 1
+fi
+if ! sha256sum --check --quiet SHA256SUMS; then
+    printf 'One or more files listed in SHA256SUMS failed verification.\n' >&2
+    exit 1
+fi
+
+for appimage in "${appimages[@]}"; do
+    appimage_sha=$(sha256sum -- "$appimage" | awk '{print $1}')
+    if ! grep -Fqx -- "$appimage_sha  ${appimage#./}" SHA256SUMS; then
+        printf 'AppImage is not covered by SHA256SUMS: %s\n' "$appimage" >&2
+        exit 1
+    fi
+done
+
 for appimage in "${appimages[@]}"; do
     [ -s "$appimage" ] || {
         printf 'AppImage is missing or empty: %s\n' "$appimage" >&2

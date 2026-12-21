@@ -28,9 +28,13 @@ jobs:
           bash -n opera-builder-test.sh
           bash -n opera-builder-apt-test.sh
           bash -n opera-builder-smoke-test.sh
+          bash -n opera-builder-smoke-test-checks.sh
 
       - name: Offline helper tests
         run: bash opera-builder-test.sh
 
       - name: Signed APT crypto tests
         run: bash opera-builder-apt-test.sh
+
+      - name: Smoke-test integrity gate fixtures
+        run: bash opera-builder-smoke-test-checks.sh
