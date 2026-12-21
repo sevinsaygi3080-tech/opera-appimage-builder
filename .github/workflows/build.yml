@@ -250,12 +250,35 @@ jobs:
           $(cat SHA256SUMS)
           \`\`\`"
 
-          gh release delete "$TAG" --yes 2>/dev/null || true
-          gh release create "$TAG" \
-            --title "Opera AppImages (latest, $ARCH_LABEL)" \
-            --notes "$BODY" \
-            --prerelease \
-            ./*.AppImage \
-            ./*.zsync \
-            ./SHA256SUMS \
-            ./versions.json
+          TITLE="Opera AppImages (latest, $ARCH_LABEL)"
+          if gh release view "$TAG" --json tagName >/dev/null 2>&1; then
+            # Upload and update the existing release before pruning old versioned assets.
+            gh release upload "$TAG" --clobber \
+              ./*.AppImage \
+              ./*.zsync \
+              ./SHA256SUMS \
+              ./versions.json
+            gh release edit "$TAG" --title "$TITLE" --notes "$BODY" --prerelease
+
+            existing_assets=$(gh release view "$TAG" --json assets --jq '.assets[].name')
+            while IFS= read -r asset; do
+              [ -n "$asset" ] || continue
+              case "$asset" in
+                *.AppImage|*.AppImage.zsync)
+                  if [ ! -e "$asset" ]; then
+                    gh release delete-asset "$TAG" "$asset" --yes \
+                      || echo "Warning: could not remove stale release asset $asset" >&2
+                  fi
+                  ;;
+              esac
+            done <<< "$existing_assets"
+          else
+            gh release create "$TAG" \
+              --title "$TITLE" \
+              --notes "$BODY" \
+              --prerelease \
+              ./*.AppImage \
+              ./*.zsync \
+              ./SHA256SUMS \
+              ./versions.json
+          fi
