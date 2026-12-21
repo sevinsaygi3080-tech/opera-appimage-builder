@@ -185,12 +185,19 @@ manifest_work=$(mktemp -d)
 manifest_cache=$(mktemp -d)
 for channel in stable beta developer; do
     fname="Opera-Web-Browser-${channel}-9.8.7.6-${APPIMAGE_ARCH}.AppImage"
-    printf '%s\n' "$fname" > "$manifest_work/result-${channel}.txt"
+    printf 'test Debian input for %s\n' "$channel" > "$manifest_work/opera-${channel}.deb"
+    package_sha=$(sha256sum "$manifest_work/opera-${channel}.deb" | awk '{print $1}')
+    printf '%s\t%s\t%s\t%s\n' "$fname" 9.8.7.6 "$package_sha" \
+        "https://example.invalid/${channel}.deb" > "$manifest_work/result-${channel}.txt"
     printf 'test image for %s\n' "$channel" > "$manifest_root/$fname"
 done
 printf 'old build\n' > "$manifest_root/Opera-Web-Browser-stable-1.0.0.0-${APPIMAGE_ARCH}.AppImage"
 printf '4.5.6.7\n' > "$manifest_cache/widevine_version.txt"
-_write_build_manifests "$manifest_root" "$manifest_work" "$APPIMAGE_ARCH" "$manifest_cache"
+_write_build_manifests "$manifest_root" "$manifest_work" "$APPIMAGE_ARCH" "$manifest_cache" \
+    appimagetool-x86_64-linux https://example.invalid/appimagetool "$policy_digest" \
+    https://example.invalid/libffmpeg.so "$policy_digest" "$policy_digest" \
+    https://example.invalid/chrome.deb 125.0.0.0 "$policy_digest" \
+    4.5.6.7 "$policy_digest"
 channel_count=$(jq '.channels | length' "$manifest_root/versions.json")
 _assert "yalnızca bu build'in üç kanalı yazıldı" "$channel_count" "3"
 stale_in_sums=$(grep -c '1.0.0.0' "$manifest_root/SHA256SUMS" || true)
@@ -198,6 +205,19 @@ _assert "eski AppImage SHA256SUMS dışında kaldı" "$stale_in_sums" "0"
 stable_sha=$(jq -r '.channels.stable.sha256' "$manifest_root/versions.json")
 expected_sha=$(sha256sum "$manifest_root/Opera-Web-Browser-stable-9.8.7.6-${APPIMAGE_ARCH}.AppImage" | awk '{print $1}')
 _assert "versions.json özeti dosyayla eşleşti" "$stable_sha" "$expected_sha"
+provenance_tool_sha=$(jq -r '.build_inputs.appimagetool.sha256' "$manifest_root/versions.json")
+_assert "build girdisi digest'i manifestte saklandı" "$provenance_tool_sha" "$policy_digest"
+provenance_deb_sha=$(jq -r '.channels.stable.deb.sha256' "$manifest_root/versions.json")
+expected_deb_sha=$(sha256sum "$manifest_work/opera-stable.deb" | awk '{print $1}')
+_assert "Opera .deb digest'i manifestte saklandı" "$provenance_deb_sha" "$expected_deb_sha"
+chrome_signature_status=$(jq -r '.build_inputs.chrome_deb.signature_verified' "$manifest_root/versions.json")
+_assert "imzası doğrulanmayan Chrome girdisi açıkça işaretlendi" "$chrome_signature_status" "false"
+chrome_digest_status=$(jq -r '.build_inputs.chrome_deb.sha256_verified' "$manifest_root/versions.json")
+_assert "Chrome yerel hash'i upstream doğrulama sayılmadı" "$chrome_digest_status" "false"
+widevine_digest_status=$(jq -r '.build_inputs.widevine.sha256_verified' "$manifest_root/versions.json")
+_assert "Widevine upstream checksum doğrulaması olmadığı belirtildi" "$widevine_digest_status" "false"
+ffmpeg_digest_status=$(jq -r '.build_inputs.ffmpeg.sha256_verified' "$manifest_root/versions.json")
+_assert "FFmpeg digest doğrulama durumu kaydedildi" "$ffmpeg_digest_status" "true"
 rm -rf "$manifest_root" "$manifest_work" "$manifest_cache"
 
 # ---- SONUÇ ----

@@ -165,6 +165,10 @@ _verify_sha256 ./appimagetool "$APPIMAGETOOL_SHA256"
 _verify_elf_arch ./appimagetool
 chmod a+x ./appimagetool || _die "Could not make appimagetool executable"
 
+CHROME_DEB_VERSION=""
+CHROME_DEB_SHA256=""
+WIDEVINE_VERSION=""
+
 if [ ! -s ./libwidevinecdm.so ]; then
     cached_widevine="$CACHE_DIR/libwidevinecdm.so"
 
@@ -172,10 +176,14 @@ if [ ! -s ./libwidevinecdm.so ]; then
         && [ "$WIDEVINE_CACHE_MAX_AGE_DAYS" -gt 0 ] \
         && _cache_is_fresh "$cached_widevine" "$WIDEVINE_CACHE_MAX_AGE_SECONDS"; then
         _log "Using fresh cached Widevine: $cached_widevine"
-        # Önbellekteki sürümü göster
         if [ -f "$CACHE_DIR/widevine_version.txt" ]; then
-            _log "Widevine version (cached): $(cat "$CACHE_DIR/widevine_version.txt")"
+            WIDEVINE_VERSION=$(cat "$CACHE_DIR/widevine_version.txt")
+            _log "Widevine version (cached): $WIDEVINE_VERSION"
         fi
+        [ -f "$CACHE_DIR/chrome_version.txt" ] \
+            && CHROME_DEB_VERSION=$(cat "$CACHE_DIR/chrome_version.txt") || true
+        [ -f "$CACHE_DIR/chrome_deb_sha256.txt" ] \
+            && CHROME_DEB_SHA256=$(cat "$CACHE_DIR/chrome_deb_sha256.txt") || true
         cp "$cached_widevine" ./libwidevinecdm.so || _die "Could not copy cached Widevine"
     else
         if [ -s "$cached_widevine" ]; then
@@ -192,6 +200,10 @@ if [ ! -s ./libwidevinecdm.so ]; then
         chrome_version=$(_validate_deb_package "$chrome_deb" google-chrome-stable "$DEB_ARCH") \
             || _die "Chrome package metadata validation failed"
         chrome_deb_sha256=$(sha256sum -- "$chrome_deb" | awk '{print $1}')
+        CHROME_DEB_VERSION="$chrome_version"
+        CHROME_DEB_SHA256="$chrome_deb_sha256"
+        printf '%s\n' "$CHROME_DEB_VERSION" > "$CACHE_DIR/chrome_version.txt" 2>/dev/null || true
+        printf '%s\n' "$CHROME_DEB_SHA256" > "$CACHE_DIR/chrome_deb_sha256.txt" 2>/dev/null || true
         _log "Validated Chrome $chrome_version package metadata (SHA-256: $chrome_deb_sha256)"
 
         dpkg-deb -x "$chrome_deb" "$extract_dir" || _die "Could not extract Chrome package"
@@ -206,6 +218,7 @@ if [ ! -s ./libwidevinecdm.so ]; then
         if [ -f "$widevine_manifest" ]; then
             widevine_ver=$(grep -Eo '"version"[[:space:]]*:[[:space:]]*"[^"]*"' "$widevine_manifest" \
                 | grep -Eo '"[0-9][^"]*"' | tr -d '"' || true)
+            WIDEVINE_VERSION="$widevine_ver"
             [ -n "$widevine_ver" ] \
                 && _log "Widevine version: $widevine_ver" \
                 || _warn "Widevine version could not be read from manifest.json"
@@ -222,6 +235,7 @@ if [ ! -s ./libwidevinecdm.so ]; then
 fi
 
 _verify_elf_arch ./libwidevinecdm.so
+WIDEVINE_SHA256=$(sha256sum -- ./libwidevinecdm.so | awk '{print $1}')
 
 LIBFFMPEG_URL="${LIBFFMPEG_URL:-}"
 LIBFFMPEG_SHA256="${LIBFFMPEG_SHA256:-}"
@@ -299,6 +313,7 @@ else
     _warn "Proceeding with unverified libffmpeg.so by explicit opt-in; ELF architecture is still checked."
 fi
 _verify_elf_arch ./libffmpeg.so
+FFMPEG_ACTUAL_SHA256=$(sha256sum -- ./libffmpeg.so | awk '{print $1}')
 
 _build_channel() {
     local channel="$1"
@@ -451,7 +466,9 @@ EOF
     if [ -f "${output_path}.zsync" ]; then
         _safe_move "${output_path}.zsync" "$SCRIPT_ROOT"
     fi
-    printf '%s\n' "$appimage_name" > "$WORK_DIR/result-${channel}.txt" || _die "Could not record output for Opera $channel"
+    printf '%s\t%s\t%s\t%s\n' "$appimage_name" "$version" "$package_sha256" "${base_url}${package_name}" \
+        > "$WORK_DIR/result-${channel}.txt" \
+        || _die "Could not record output for Opera $channel"
 }
 
 _build_channel stable  > "${WORK_DIR}/log-stable.txt"  2>&1 &
@@ -478,6 +495,10 @@ done
 [ "$failed" -eq 0 ] || _die "One or more channel builds failed"
 
 # Generate manifests from this run's exact outputs, excluding stale artifacts.
-_write_build_manifests "$SCRIPT_ROOT" "$WORK_DIR" "$APPIMAGE_ARCH" "$CACHE_DIR"
+_write_build_manifests "$SCRIPT_ROOT" "$WORK_DIR" "$APPIMAGE_ARCH" "$CACHE_DIR" \
+    "$APPIMAGETOOL_ASSET" "$APPIMAGETOOL_URL" "$APPIMAGETOOL_SHA256" \
+    "$LIBFFMPEG_URL" "$FFMPEG_ACTUAL_SHA256" "$LIBFFMPEG_SHA256" \
+    "$CHROME_DEB_URL" "$CHROME_DEB_VERSION" "$CHROME_DEB_SHA256" \
+    "$WIDEVINE_VERSION" "$WIDEVINE_SHA256"
 _log "SHA256SUMS and versions.json written."
 _log "All Opera AppImages built successfully in $SCRIPT_ROOT"
