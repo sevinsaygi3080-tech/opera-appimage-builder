@@ -34,7 +34,7 @@ runs:
       run: |
         sudo apt-get update -qq
         sudo apt-get install -y --no-install-recommends \
-          curl dpkg binutils coreutils findutils jq gnupg gpgv gzip python3
+          curl dpkg binutils coreutils findutils jq gnupg gpgv gzip python3 ffmpeg libx264-164
 
     - name: Verify signed APT metadata cryptography
       shell: bash
@@ -89,6 +89,12 @@ runs:
       env:
         ARCH: ${{ inputs.arch }}
       run: bash opera-builder-smoke-test.sh
+
+    - name: Test H.264 video and AAC audio playback
+      shell: bash
+      env:
+        ARCH: ${{ inputs.arch }}
+      run: bash opera-builder-codec-test.sh
 
     - name: Verify release artifact manifest
       shell: bash

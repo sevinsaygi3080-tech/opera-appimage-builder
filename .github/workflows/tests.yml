@@ -29,6 +29,8 @@ jobs:
           bash -n opera-builder-apt-test.sh
           bash -n opera-builder-smoke-test.sh
           bash -n opera-builder-smoke-test-checks.sh
+          bash -n opera-builder-codec-test.sh
+          bash -n opera-builder-codec-test-checks.sh
           bash -n opera-builder-artifact-test.sh
           bash -n opera-builder-workflow-test.sh
           bash -n .github/scripts/release-version.sh
@@ -42,6 +44,9 @@ jobs:
 
       - name: Smoke-test integrity gate fixtures
         run: bash opera-builder-smoke-test-checks.sh
+
+      - name: Codec test result gate fixtures
+        run: bash opera-builder-codec-test-checks.sh
 
       - name: Release artifact verification tests
         run: |
