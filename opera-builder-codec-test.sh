@@ -127,7 +127,8 @@ for appimage in "${appimages[@]}"; do
     if [ "$status" != PASS ]; then
         printf 'H.264/AAC playback failed for %s (DOM status: %s). Browser output:\n%s\n' \
             "$appimage" "${status:-missing}" "$output" >&2
-        error_message="$appimage: ${status:-missing}"
+        snippet=${output:0:400}
+        error_message="$appimage: ${status:-missing}; output=$snippet"
         error_message=${error_message//'%'/'%25'}
         error_message=${error_message//$'\r'/'%0D'}
         error_message=${error_message//$'\n'/'%0A'}
