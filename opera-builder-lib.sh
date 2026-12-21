@@ -382,7 +382,7 @@ _write_build_manifests() {
 
     for channel in stable beta developer; do
         result_file="$work_dir/result-${channel}.txt"
-        [ -s "$result_file" ] || _die "Build result is missing for Opera $channel"
+        [ -s "$result_file" ] || continue
         IFS=$'\t' read -r fname deb_version deb_sha deb_url deb_release_url deb_key_fingerprint < "$result_file" \
             || _die "Could not read build result for Opera $channel"
         [ -n "$fname" ] && [ -n "$deb_version" ] && [ -n "$deb_sha" ] && [ -n "$deb_url" ] \
@@ -396,6 +396,7 @@ _write_build_manifests() {
         [ -s "$appimage" ] || _die "AppImage output is missing: $fname"
         appimage_names+=("$fname")
     done
+    [ "${#appimage_names[@]}" -gt 0 ] || _die "No Opera channel was available for $arch; refusing to create an empty release artifact."
 
     if [ -n "$ffmpeg_expected_sha" ]; then
         [[ "$ffmpeg_expected_sha" =~ ^[[:xdigit:]]{64}$ ]] \
@@ -447,6 +448,7 @@ _write_build_manifests() {
     channels_json='{}'
     for channel in stable beta developer; do
         result_file="$work_dir/result-${channel}.txt"
+        [ -s "$result_file" ] || continue
         IFS=$'\t' read -r fname deb_version deb_sha deb_url deb_release_url deb_key_fingerprint < "$result_file" \
             || _die "Could not read build result for Opera $channel"
         appimage="$script_root/$fname"

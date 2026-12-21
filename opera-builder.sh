@@ -174,8 +174,11 @@ _verified_apt_package() {
     gzip -dc -- "$packages_gz" > "$packages_file" \
         || _die "Could not decompress verified APT package index: $index_url"
 
-    record=$(_apt_latest_package "$packages_file" "$package" "$arch") \
-        || _die "No signed package metadata found for $package ($arch)"
+    if ! record=$(_apt_latest_package "$packages_file" "$package" "$arch"); then
+        # Distinct status lets the caller skip a channel only after the Release
+        # signature and Packages index have both been fully authenticated.
+        return 4
+    fi
     IFS=$'\t' read -r version filename package_sha <<< "$record"
     printf '%s\t%s\t%s\t%s\t%s\n' \
         "$version" "$filename" "$package_sha" "$release_url" "$fingerprint"
@@ -516,9 +519,20 @@ _build_channel() {
     local channel="$1"
     local repo_url="https://deb.opera.com/opera-${channel}"
     _log "Building Opera $channel..."
-    local repo_metadata version filename expected_sha release_url key_fingerprint
-    repo_metadata=$(_verified_apt_package "$repo_url" stable non-free "opera-${channel}" \
-        "$DEB_ARCH" "$WORK_DIR/apt-opera-${channel}" "$OPERA_KEYRING" "$OPERA_KEY_FINGERPRINT")
+    local repo_metadata version filename expected_sha release_url key_fingerprint metadata_status
+    if repo_metadata=$(_verified_apt_package "$repo_url" stable non-free "opera-${channel}" \
+        "$DEB_ARCH" "$WORK_DIR/apt-opera-${channel}" "$OPERA_KEYRING" "$OPERA_KEY_FINGERPRINT"); then
+        :
+    else
+        metadata_status=$?
+        if [ "$metadata_status" -eq 4 ]; then
+            _warn "Skipping Opera $channel for $DEB_ARCH: no package exists in the authenticated repository index."
+            printf '%s\n' "No signed package metadata for opera-${channel} ($DEB_ARCH)" \
+                > "$WORK_DIR/skipped-${channel}.txt"
+            return 0
+        fi
+        _die "Could not verify Opera $channel package metadata for $DEB_ARCH"
+    fi
     IFS=$'\t' read -r version filename expected_sha release_url key_fingerprint <<< "$repo_metadata"
     case "$filename" in
         "pool/non-free/o/opera-${channel}/opera-${channel}_${version}_${DEB_ARCH}.deb") ;;
@@ -670,7 +684,11 @@ for pair in "stable:$pid_stable" "beta:$pid_beta" "developer:$pid_developer"; do
     pid="${pair##*:}"
     logfile="${WORK_DIR}/log-${name}.txt"
     if wait "$pid"; then
-        _log "Channel $name finished OK"
+        if [ -s "$WORK_DIR/skipped-${name}.txt" ]; then
+            _warn "Channel $name skipped: $(cat "$WORK_DIR/skipped-${name}.txt")"
+        else
+            _log "Channel $name finished OK"
+        fi
     else
         _err "Channel $name FAILED"
         cat "$logfile" >&2

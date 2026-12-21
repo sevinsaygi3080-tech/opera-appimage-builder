@@ -42,11 +42,11 @@ def verify_artifacts(root: Path, arch: str) -> None:
     if manifest.get("arch") != arch:
         raise ValueError(f"Manifest architecture mismatch: {manifest.get('arch')} != {arch}")
     channels = manifest.get("channels")
-    if not isinstance(channels, dict) or set(channels) != CHANNELS:
-        raise ValueError("Manifest must contain exactly stable, beta, and developer channels")
+    if not isinstance(channels, dict) or not channels or not set(channels).issubset(CHANNELS):
+        raise ValueError("Manifest must contain at least one recognized Opera channel")
 
     expected_files: set[str] = set()
-    for channel in sorted(CHANNELS):
+    for channel in sorted(channels):
         record = channels[channel]
         if not isinstance(record, dict):
             raise ValueError(f"Invalid {channel} channel record")
@@ -77,7 +77,7 @@ def verify_artifacts(root: Path, arch: str) -> None:
             f"AppImage set mismatch: expected {sorted(expected_files)}, found {sorted(actual_files)}"
         )
     if set(checksums) != expected_files:
-        raise ValueError("SHA256SUMS must contain exactly the three manifest AppImages")
+        raise ValueError("SHA256SUMS must contain exactly the manifest AppImages")
 
 
 def main() -> int:

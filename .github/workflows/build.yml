@@ -53,6 +53,7 @@ jobs:
       arm_developer: ${{ steps.ver.outputs.arm_developer }}
       arm_should_build: ${{ steps.ver.outputs.arm_should_build }}
       should_build: ${{ steps.ver.outputs.should_build }}
+      build_arches: ${{ steps.ver.outputs.build_arches }}
     steps:
       - name: Workflow yardımcılarını checkout et
         if: github.event_name != 'workflow_dispatch' || inputs.publish
@@ -79,7 +80,7 @@ jobs:
             printf '%s\n' "$listing" \
               | grep -Eo "href=\"opera-${channel}_[^\"]+_${deb_arch}\\.deb\"" \
               | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' \
-              | sort -V | tail -1
+              | sort -V | tail -1 || true
           }
 
           should_build_arch() {
@@ -88,6 +89,13 @@ jobs:
             local beta="$3"
             local developer="$4"
             local existing body prev_stable prev_beta prev_developer
+
+            # Do not schedule an empty architecture build, but allow the channels
+            # that do exist to proceed when one signed repository has no package.
+            if [ -z "$stable" ] && [ -z "$beta" ] && [ -z "$developer" ]; then
+              echo false
+              return
+            fi
 
             existing=$(gh release list --limit 20 --json tagName --jq '.[].tagName' 2>/dev/null || true)
             if ! printf '%s\n' "$existing" | grep -qx "$tag"; then
@@ -103,13 +111,10 @@ jobs:
               prev_stable=$(printf '%s\n' "$body" | grep -Eo 'stable: [^ ]+' | head -1 | awk '{print $2}' || true)
             fi
 
-            if [ "$prev_stable" = "$stable" ] \
-              && [ "$prev_beta" = "$beta" ] \
-              && [ "$prev_developer" = "$developer" ]; then
-              echo false
-            else
-              echo true
-            fi
+            [ -z "$stable" ] || [ "$prev_stable" = "$stable" ] || { echo true; return; }
+            [ -z "$beta" ] || [ "$prev_beta" = "$beta" ] || { echo true; return; }
+            [ -z "$developer" ] || [ "$prev_developer" = "$developer" ] || { echo true; return; }
+            echo false
           }
 
           X86_STABLE=$(fetch_latest stable amd64)
@@ -121,10 +126,12 @@ jobs:
 
           X86_SHOULD_BUILD=$(should_build_arch continuous "$X86_STABLE" "$X86_BETA" "$X86_DEVELOPER")
           ARM_SHOULD_BUILD=$(should_build_arch continuous-aarch64 "$ARM_STABLE" "$ARM_BETA" "$ARM_DEVELOPER")
+          BUILD_ARCHES=()
+          [ "$X86_SHOULD_BUILD" = true ] && BUILD_ARCHES+=(x86_64)
+          [ "$ARM_SHOULD_BUILD" = true ] && BUILD_ARCHES+=(aarch64)
+          BUILD_ARCHES_JSON=$(printf '%s\n' "${BUILD_ARCHES[@]}" | jq -Rsc 'split("\n") | map(select(length > 0))')
           SHOULD_BUILD=false
-          if [ "$X86_SHOULD_BUILD" = true ] || [ "$ARM_SHOULD_BUILD" = true ]; then
-            SHOULD_BUILD=true
-          fi
+          [ "${#BUILD_ARCHES[@]}" -gt 0 ] && SHOULD_BUILD=true
 
           {
             echo "x86_stable=$X86_STABLE"
@@ -136,6 +143,7 @@ jobs:
             echo "arm_developer=$ARM_DEVELOPER"
             echo "arm_should_build=$ARM_SHOULD_BUILD"
             echo "should_build=$SHOULD_BUILD"
+            echo "build_arches=$BUILD_ARCHES_JSON"
           } >> "$GITHUB_OUTPUT"
           echo "x86_64: stable=$X86_STABLE beta=$X86_BETA developer=$X86_DEVELOPER ($X86_SHOULD_BUILD)"
           echo "aarch64: stable=$ARM_STABLE beta=$ARM_BETA developer=$ARM_DEVELOPER ($ARM_SHOULD_BUILD)"
@@ -148,7 +156,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: ${{ github.event_name == 'schedule' && fromJSON('["x86_64","aarch64"]') || fromJSON(format('["{0}"]', github.event.inputs.arch || 'x86_64')) }}
+        arch: ${{ github.event_name == 'workflow_dispatch' && fromJSON(format('["{0}"]', inputs.arch || 'x86_64')) || fromJSON(needs.check-version.outputs.build_arches) }}
     runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
 
     steps:
@@ -236,11 +244,12 @@ jobs:
   release:
     needs: [check-version, build]
     if: >-
-      github.event_name == 'schedule' || inputs.publish
+      (github.event_name == 'schedule' && needs.check-version.outputs.should_build == 'true') ||
+      (github.event_name == 'workflow_dispatch' && inputs.publish)
     strategy:
       fail-fast: false
       matrix:
-        arch: ${{ github.event_name == 'schedule' && fromJSON('["x86_64","aarch64"]') || fromJSON(format('["{0}"]', github.event.inputs.arch || 'x86_64')) }}
+        arch: ${{ github.event_name == 'workflow_dispatch' && fromJSON(format('["{0}"]', inputs.arch || 'x86_64')) || fromJSON(needs.check-version.outputs.build_arches) }}
     concurrency:
       group: opera-appimage-release-${{ matrix.arch }}
       cancel-in-progress: false
@@ -281,16 +290,17 @@ jobs:
           if [ "$ARCH" = "aarch64" ]; then
             TAG="continuous-aarch64"
             ARCH_LABEL="aarch64 (arm64)"
-            STABLE="$ARM_STABLE"
-            BETA="$ARM_BETA"
-            DEV="$ARM_DEVELOPER"
           else
             TAG="continuous"
             ARCH_LABEL="x86_64 (amd64)"
-            STABLE="$X86_STABLE"
-            BETA="$X86_BETA"
-            DEV="$X86_DEVELOPER"
           fi
+          CHANNEL_ROWS=$(jq -r '
+            .channels as $channels
+            | ["stable", "beta", "developer"][]
+            | select($channels[.] != null)
+            | "| \(.) | \($channels[.].version) |"
+          ' versions.json)
+          [ -n "$CHANNEL_ROWS" ] || { echo "No channel versions found in verified manifest." >&2; exit 1; }
           DATE=$(date -u +"%Y-%m-%d %H:%M UTC")
           BODY="## Opera AppImages — $DATE
 
@@ -298,9 +308,7 @@ jobs:
 
           | Kanal | Versiyon |
           |---|---|
-          | stable | $STABLE |
-          | beta | $BETA |
-          | developer | $DEV |
+          $CHANNEL_ROWS
 
           \`\`\`
           $(cat SHA256SUMS)

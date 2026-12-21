@@ -56,6 +56,32 @@ expect_rejection() {
 verify
 printf '[PASS] valid artifact set accepted\n'
 
+beta_image="$fixture/Opera-Web-Browser-beta-1.2.3.4-${ARCH}.AppImage"
+mv "$beta_image" "$fixture/beta.saved"
+python3 - "$fixture" "$ARCH" <<'PY'
+import hashlib
+import json
+import sys
+from pathlib import Path
+root = Path(sys.argv[1])
+arch = sys.argv[2]
+manifest_path = root / "versions.json"
+manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+manifest["channels"].pop("beta")
+manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+checksums = []
+for channel in ("stable", "developer"):
+    filename = f"Opera-Web-Browser-{channel}-1.2.3.4-{arch}.AppImage"
+    digest = hashlib.sha256((root / filename).read_bytes()).hexdigest()
+    checksums.append(f"{digest}  {filename}")
+(root / "SHA256SUMS").write_text("\n".join(checksums) + "\n", encoding="utf-8")
+PY
+verify
+printf '[PASS] available-channel subset accepted\n'
+mv "$fixture/beta.saved" "$beta_image"
+cp "$fixture/valid-SHA256SUMS" "$fixture/SHA256SUMS"
+cp "$fixture/valid-versions.json" "$fixture/versions.json"
+
 printf '%064d  %s\n' 0 "Opera-Web-Browser-stable-1.2.3.4-${ARCH}.AppImage" > "$fixture/SHA256SUMS"
 expect_rejection 'corrupted or incomplete checksum manifest'
 cp "$fixture/valid-SHA256SUMS" "$fixture/SHA256SUMS"

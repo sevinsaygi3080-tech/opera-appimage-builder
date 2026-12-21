@@ -1,6 +1,6 @@
 # Opera AppImage Builder
 
-Opera tarayıcısının üç kanalını (`stable`, `beta`, `developer`) resmi `.deb` paketlerinden **AppImage** olarak paketler.
+Opera tarayıcısının (`stable`, `beta`, `developer`) hedef mimaride mevcut ve imzalı APT metadata'sında bulunan kanallarını resmi `.deb` paketlerinden **AppImage** olarak paketler.
 
 ## Gereksinimler
 
@@ -42,7 +42,7 @@ Manifestte `.deb` dosyasının bireysel imzası (`signature_verified:false`) ile
 
 ```bash
 bash opera-builder-test.sh
-# → 55 geçti, 0 başarısız
+# → 57 geçti, 0 başarısız
 
 # GPG/GPGV gerektirir; geçici anahtarla 6 kriptografik kontrol yapar
 bash opera-builder-apt-test.sh
@@ -59,7 +59,7 @@ bash opera-builder-apt-test.sh
 3. `opera-builder.sh` çalıştırır, testleri geçer.
 4. Mimariye özel release tag'ine AppImage + zsync + SHA256SUMS + versions.json yükler (`x86_64`: `continuous`, `aarch64`: `continuous-aarch64`).
 
-Workflow'lar Ubuntu 24.04 runner'larını ve GitHub Actions'ların Node 24 kullanan sürümlerini tam commit SHA'larıyla sabitler. Release job'ı artifact indirdikten sonra `SHA256SUMS` ve `versions.json` içeriğini yeniden doğrular; yalnızca tam üç kanalı ve eşleşen AppImage dosyalarını yayımlar. `GITHUB_TOKEN` için varsayılan izin yalnızca `contents: read`; `contents: write` sadece release yayımlama işinde verilir. Ayrı `tests.yml` workflow'u push ve pull request'lerde indirme/build yapmadan shell, helper, release-artifact doğrulayıcı, workflow sürüm ayrıştırma ve imza testlerini çalıştırır.
+Workflow'lar Ubuntu 24.04 runner'larını ve GitHub Actions'ların Node 24 kullanan sürümlerini tam commit SHA'larıyla sabitler. Release job'ı artifact indirdikten sonra `SHA256SUMS` ve `versions.json` içeriğini yeniden doğrular; manifestte listelenen mevcut kanalları ve eşleşen AppImage dosyalarını yayımlar. İmzalı repository index'i belirli bir mimaride kanal paketi içermiyorsa yalnızca o kanal atlanır; diğer kanallar yayımlanabilir. Hiç kanal yoksa boş release oluşturulmaz. `GITHUB_TOKEN` için varsayılan izin yalnızca `contents: read`; `contents: write` sadece release yayımlama işinde verilir. Ayrı `tests.yml` workflow'u push ve pull request'lerde indirme/build yapmadan shell, helper, release-artifact doğrulayıcı, workflow sürüm ayrıştırma ve imza testlerini çalıştırır.
 
 AArch64 FFmpeg için NW.js prebuilt projesinin Linux ARM64 varlığı otomatik kullanılır; GitHub release SHA-256'sı doğrulanır ve Chromium major.minor.build dalı Chrome'un imzalı paket sürümüyle eşleşmelidir. İsteğe bağlı olarak workflow-dispatch `ffmpeg_url`/`ffmpeg_sha256` girdileri veya Actions repository variables `LIBFFMPEG_AARCH64_URL`/`LIBFFMPEG_AARCH64_SHA256` ile kaynağı geçersiz kılabilirsiniz. Özel URL doğrudan `libffmpeg.so` dosyasına işaret etmelidir. Yanlış ELF mimarisi SHA doğrulamasından sonra ama önbelleğe yazılmadan önce reddedilir. Workflow girdileri sadece seçilen mimarideki bu build için kullanılır.
 

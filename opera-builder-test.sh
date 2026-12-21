@@ -378,6 +378,25 @@ ffmpeg_digest_status=$(jq -r '.build_inputs.ffmpeg.sha256_verified' "$manifest_r
 _assert "FFmpeg digest doğrulama durumu kaydedildi" "$ffmpeg_digest_status" "true"
 ffmpeg_source_digest=$(jq -r '.build_inputs.ffmpeg.source_sha256' "$manifest_root/versions.json")
 _assert "FFmpeg kaynak arşivi digest'i manifestte saklandı" "$ffmpeg_source_digest" "$policy_digest"
+manifest_partial_root=$(mktemp -d)
+manifest_partial_work=$(mktemp -d)
+for channel in stable developer; do
+    cp "$manifest_root/Opera-Web-Browser-${channel}-9.8.7.6-${APPIMAGE_ARCH}.AppImage" "$manifest_partial_root/"
+    cp "$manifest_work/result-${channel}.txt" "$manifest_partial_work/"
+done
+cp "$manifest_work/appimagetool" "$manifest_partial_work/appimagetool"
+_write_build_manifests "$manifest_partial_root" "$manifest_partial_work" "$APPIMAGE_ARCH" "$manifest_cache" \
+    appimagetool-x86_64-linux https://example.invalid/appimagetool "$policy_digest" \
+    https://example.invalid/libffmpeg.so "$policy_digest" "$policy_digest" \
+    https://example.invalid/chrome.deb 125.0.0.0 "$policy_digest" \
+    4.5.6.7 "$policy_digest" \
+    https://example.invalid/google-chrome/InRelease EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796 true \
+    "$policy_digest"
+partial_channels=$(jq -r '.channels | keys | join(",")' "$manifest_partial_root/versions.json")
+_assert "kısmi manifest yalnızca mevcut kanalları içeriyor" "$partial_channels" "developer,stable"
+partial_sums_count=$(wc -l < "$manifest_partial_root/SHA256SUMS" | tr -d ' ')
+_assert "kısmi SHA256SUMS yalnızca iki AppImage içeriyor" "$partial_sums_count" "2"
+rm -rf "$manifest_partial_root" "$manifest_partial_work"
 manifest_bad_root=$(mktemp -d)
 manifest_bad_work=$(mktemp -d)
 for channel in stable beta developer; do
