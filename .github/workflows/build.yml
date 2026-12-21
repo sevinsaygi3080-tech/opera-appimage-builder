@@ -235,6 +235,11 @@ jobs:
           ffmpeg-url: ${{ (inputs.arch == matrix.arch && inputs.ffmpeg_url) || (matrix.arch == 'aarch64' && vars.LIBFFMPEG_AARCH64_URL) || '' }}
           ffmpeg-sha256: ${{ (inputs.arch == matrix.arch && inputs.ffmpeg_sha256) || (matrix.arch == 'aarch64' && vars.LIBFFMPEG_AARCH64_SHA256) || '' }}
 
+      - name: Test H.264 video and AAC audio playback
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: bash opera-builder-codec-test.sh
+
       - name: Upload optional no-publish artifact
         if: inputs.upload_artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -275,6 +280,11 @@ jobs:
           cache-key: opera-builder-cache-${{ matrix.arch }}-${{ matrix.arch == 'aarch64' && needs.check-version.outputs.arm_stable || needs.check-version.outputs.x86_stable }}
           ffmpeg-url: ${{ (inputs.arch == matrix.arch && inputs.ffmpeg_url) || (matrix.arch == 'aarch64' && vars.LIBFFMPEG_AARCH64_URL) || '' }}
           ffmpeg-sha256: ${{ (inputs.arch == matrix.arch && inputs.ffmpeg_sha256) || (matrix.arch == 'aarch64' && vars.LIBFFMPEG_AARCH64_SHA256) || '' }}
+
+      - name: Test H.264 video and AAC audio playback
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: bash opera-builder-codec-test.sh
 
       - name: Mimariye özel release'i güncelle
         env:

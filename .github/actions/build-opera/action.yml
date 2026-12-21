@@ -90,12 +90,6 @@ runs:
         ARCH: ${{ inputs.arch }}
       run: bash opera-builder-smoke-test.sh
 
-    - name: Test H.264 video and AAC audio playback
-      shell: bash
-      env:
-        ARCH: ${{ inputs.arch }}
-      run: bash opera-builder-codec-test.sh
-
     - name: Verify release artifact manifest
       shell: bash
       env:
