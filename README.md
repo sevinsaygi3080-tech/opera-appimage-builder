@@ -59,7 +59,7 @@ bash opera-builder-apt-test.sh
 3. `opera-builder.sh` çalıştırır, testleri geçer.
 4. Mimariye özel release tag'ine AppImage + zsync + SHA256SUMS + versions.json yükler (`x86_64`: `continuous`, `aarch64`: `continuous-aarch64`).
 
-Build workflow'u, Ubuntu 24.04 runner'larını ve kullanılan GitHub Actions'ları tam commit SHA'larıyla sabitler. `GITHUB_TOKEN` için varsayılan izin yalnızca `contents: read`; `contents: write` sadece release yayımlama işinde verilir. Ayrı `tests.yml` workflow'u push ve pull request'lerde indirme/build yapmadan shell, helper ve imza testlerini çalıştırır.
+Workflow'lar Ubuntu 24.04 runner'larını ve GitHub Actions'ların Node 24 kullanan sürümlerini tam commit SHA'larıyla sabitler. `GITHUB_TOKEN` için varsayılan izin yalnızca `contents: read`; `contents: write` sadece release yayımlama işinde verilir. Ayrı `tests.yml` workflow'u push ve pull request'lerde indirme/build yapmadan shell, helper ve imza testlerini çalıştırır.
 
 Manuel tetiklemek için:
 ```
