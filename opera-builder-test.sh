@@ -267,6 +267,8 @@ cache_provenance_sha=$(printf 'cached Widevine bytes\n' | sha256sum | awk '{prin
 jq -n --arg sha "$cache_provenance_sha" \
     '{widevine_sha256:$sha,widevine_version:"4.5.6.7",chrome_deb:{url:"https://example.invalid/chrome.deb",release_url:"https://example.invalid/InRelease",key_fingerprint:"EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796",version:"125.0.0.0",sha256:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",sha256_verified:true,repository_signature_verified:true}}' \
     > "$cache_provenance_tmp"
+widevine_cache_binary=$(mktemp)
+printf 'cached Widevine bytes\n' > "$widevine_cache_binary"
 cache_provenance=$(_widevine_cache_provenance "$cache_provenance_tmp" "$cache_provenance_sha")
 _assert "cache provenance digest eşleşince okunuyor" "$cache_provenance" $'4.5.6.7\thttps://example.invalid/chrome.deb\thttps://example.invalid/InRelease\tEB4C1BFD4F042F6DDDCCEC917721F63BD38B4796\t125.0.0.0\t'"$(printf 'a%.0s' {1..64})"$'\ttrue'
 if _widevine_cache_matches_chrome_package "$cache_provenance_tmp" 125.0.0.0 "$(printf 'a%.0s' {1..64})"; then
@@ -284,6 +286,28 @@ if _widevine_cache_matches_chrome_package "$cache_provenance_tmp" 125.0.0.0 "$(p
 else
     _assert "Chrome package digest update invalidates Widevine cache" "mismatch" "mismatch"
 fi
+if _widevine_cache_is_reusable "$widevine_cache_binary" "$cache_provenance_tmp" 3600 125.0.0.0 "$(printf 'a%.0s' {1..64})"; then
+    _assert "fresh cache with current signed Chrome provenance is reusable" "reusable" "reusable"
+else
+    _assert "fresh cache with current signed Chrome provenance is reusable" "rejected" "reusable"
+fi
+if _widevine_cache_is_reusable "$widevine_cache_binary" "$cache_provenance_tmp" 3600 126.0.0.0 "$(printf 'a%.0s' {1..64})"; then
+    _assert "new Chrome version rejects the entire cached candidate" "reusable" "rejected"
+else
+    _assert "new Chrome version rejects the entire cached candidate" "rejected" "rejected"
+fi
+if _widevine_cache_is_reusable "$widevine_cache_binary" "$cache_provenance_tmp" 3600 125.0.0.0 "$(printf 'b%.0s' {1..64})"; then
+    _assert "new Chrome digest rejects the entire cached candidate" "reusable" "rejected"
+else
+    _assert "new Chrome digest rejects the entire cached candidate" "rejected" "rejected"
+fi
+widevine_cache_tampered=$(mktemp)
+printf 'tampered Widevine bytes\n' > "$widevine_cache_tampered"
+if _widevine_cache_is_reusable "$widevine_cache_tampered" "$cache_provenance_tmp" 3600 125.0.0.0 "$(printf 'a%.0s' {1..64})"; then
+    _assert "binary/provenance mismatch rejects cached candidate" "reusable" "rejected"
+else
+    _assert "binary/provenance mismatch rejects cached candidate" "rejected" "rejected"
+fi
 if _widevine_cache_provenance "$cache_provenance_tmp" "$(printf '%064d' 0)" >/dev/null 2>&1; then
     _assert "farklı Widevine digest'ine ait provenance reddediliyor" "accepted" "rejected"
 else
@@ -295,7 +319,18 @@ if _widevine_cache_provenance "$cache_provenance_tmp.unverified" "$cache_provena
 else
     _assert "imzasız Chrome provenance cache'te kabul edilmiyor" "rejected" "rejected"
 fi
-rm -f "$cache_provenance_tmp" "$cache_provenance_tmp.unverified"
+if _widevine_cache_is_reusable "$widevine_cache_binary" "$cache_provenance_tmp.unverified" 3600 125.0.0.0 "$(printf 'a%.0s' {1..64})"; then
+    _assert "unverified provenance rejects the entire cached candidate" "reusable" "rejected"
+else
+    _assert "unverified provenance rejects the entire cached candidate" "rejected" "rejected"
+fi
+touch -d "@$(( $(date +%s) - 7200 ))" "$widevine_cache_binary"
+if _widevine_cache_is_reusable "$widevine_cache_binary" "$cache_provenance_tmp" 60 125.0.0.0 "$(printf 'a%.0s' {1..64})"; then
+    _assert "expired cache rejects otherwise matching signed provenance" "reusable" "rejected"
+else
+    _assert "expired cache rejects otherwise matching signed provenance" "rejected" "rejected"
+fi
+rm -f "$cache_provenance_tmp" "$cache_provenance_tmp.unverified" "$widevine_cache_binary" "$widevine_cache_tampered"
 
 _log "=== unverified FFmpeg opt-in policy ==="
 policy_digest=$(printf 'trusted digest test\n' | sha256sum | awk '{print $1}')

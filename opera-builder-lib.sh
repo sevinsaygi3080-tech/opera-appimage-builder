@@ -275,6 +275,22 @@ _widevine_cache_matches_chrome_package() {
     ' "$metadata_file" >/dev/null
 }
 
+_widevine_cache_is_reusable() {
+    local binary_file="$1"
+    local metadata_file="$2"
+    local max_age_seconds="$3"
+    local chrome_version="$4"
+    local chrome_sha256="$5"
+    local binary_sha256
+
+    [ "$max_age_seconds" -gt 0 ] \
+        && _cache_is_fresh "$binary_file" "$max_age_seconds" \
+        || return 1
+    binary_sha256=$(sha256sum -- "$binary_file" | awk '{print $1}') || return 1
+    _widevine_cache_provenance "$metadata_file" "$binary_sha256" >/dev/null \
+        && _widevine_cache_matches_chrome_package "$metadata_file" "$chrome_version" "$chrome_sha256"
+}
+
 _atomic_cache_copy() {
     # Publish a complete cache entry with same-filesystem rename so readers never
     # observe a partially copied shared cache file.

@@ -42,7 +42,7 @@ Manifestte `.deb` dosyasının bireysel imzası (`signature_verified:false`) ile
 
 ```bash
 bash opera-builder-test.sh
-# → 60 geçti, 0 başarısız
+# → 66 geçti, 0 başarısız
 
 # GPG/GPGV gerektirir; geçici anahtarla 6 kriptografik kontrol yapar
 bash opera-builder-apt-test.sh
