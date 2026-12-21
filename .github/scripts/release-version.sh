@@ -18,14 +18,23 @@ release_version() {
     ' <<< "$body"
 }
 
-# Extract the newest Chrome .deb version from Google's package-pool listing.
-# The builder later verifies the selected package against signed APT metadata.
-chrome_version_from_listing() {
-    local listing="$1" deb_arch="$2"
-    printf '%s\n' "$listing" \
-        | grep -Eo "href=\"google-chrome-stable_[^\"]+_${deb_arch}\\.deb\"" \
-        | sed -E "s/^href=\"google-chrome-stable_(.*)_${deb_arch}\\.deb\"$/\1/" \
-        | sort -V | tail -1 || true
+# Extract the newest Chrome stable version for an architecture from an APT
+# Packages index. The builder independently verifies its package via signed APT metadata.
+chrome_version_from_packages() {
+    local deb_arch="$1"
+    awk -v wanted_arch="$deb_arch" '
+        BEGIN { RS = ""; FS = "\n" }
+        {
+            package = version = architecture = ""
+            for (i = 1; i <= NF; i++) {
+                if ($i ~ /^Package: /) package = substr($i, 10)
+                else if ($i ~ /^Version: /) version = substr($i, 10)
+                else if ($i ~ /^Architecture: /) architecture = substr($i, 15)
+            }
+            if (package == "google-chrome-stable" && architecture == wanted_arch && version != "")
+                print version
+        }
+    ' | sort -V | tail -1
 }
 
 # Print true when the signed Chrome package version changed since a build.

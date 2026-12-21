@@ -37,18 +37,34 @@ done
 assert_equal 'large release notes parse safely with pipefail enabled' \
     "$(release_version "$large_body" stable)" '123.4.5.6'
 
-chrome_listing=$(cat <<'EOF'
-<a href="google-chrome-stable_143.0.7499.192-1_amd64.deb">old</a>
-<a href="google-chrome-stable_144.0.7540.0-1_amd64.deb">new</a>
-<a href="google-chrome-stable_145.0.7600.0-1_arm64.deb">arm</a>
+chrome_packages=$(cat <<'EOF'
+Package: google-chrome-stable
+Version: 143.0.7499.192-1
+Architecture: amd64
+Filename: pool/main/g/google-chrome-stable/old-amd64.deb
+
+Package: google-chrome-stable
+Version: 144.0.7540.0-1
+Architecture: amd64
+Filename: pool/main/g/google-chrome-stable/new-amd64.deb
+
+Package: google-chrome-stable
+Version: 145.0.7600.0-1
+Architecture: arm64
+Filename: pool/main/g/google-chrome-stable/new-arm64.deb
+
+Package: google-chrome-beta
+Version: 146.0.1.0-1
+Architecture: amd64
+Filename: pool/main/g/google-chrome-beta/beta.deb
 EOF
 )
-assert_equal 'latest x86_64 Chrome package parsed from listing' \
-    "$(chrome_version_from_listing "$chrome_listing" amd64)" '144.0.7540.0-1'
-assert_equal 'latest AArch64 Chrome package parsed from listing' \
-    "$(chrome_version_from_listing "$chrome_listing" arm64)" '145.0.7600.0-1'
+assert_equal 'latest x86_64 Chrome package parsed from APT index' \
+    "$(printf '%s\n' "$chrome_packages" | chrome_version_from_packages amd64)" '144.0.7540.0-1'
+assert_equal 'latest AArch64 Chrome package parsed from APT index' \
+    "$(printf '%s\n' "$chrome_packages" | chrome_version_from_packages arm64)" '145.0.7600.0-1'
 assert_equal 'no Chrome package for architecture yields empty parse result' \
-    "$(chrome_version_from_listing "$chrome_listing" s390x)" ''
+    "$(printf '%s\n' "$chrome_packages" | chrome_version_from_packages s390x)" ''
 
 ffmpeg_old=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 ffmpeg_new=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
