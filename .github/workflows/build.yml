@@ -43,6 +43,7 @@ jobs:
     steps:
       - name: Opera sürümlerini mimariye göre al
         id: ver
+        if: github.event_name != 'workflow_dispatch' || inputs.publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -191,6 +192,11 @@ jobs:
 
       - name: AppImage smoke testleri
         run: ARCH="${{ matrix.arch }}" bash opera-builder-smoke-test.sh
+
+      - name: Release artifact manifestini doğrula
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: python3 opera-builder-verify-artifacts.py "$ARCH"
 
       - name: Artifact yükle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
