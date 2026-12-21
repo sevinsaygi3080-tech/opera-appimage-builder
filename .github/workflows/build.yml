@@ -216,6 +216,12 @@ jobs:
         with:
           name: opera-appimages-${{ matrix.arch }}
 
+      - name: İndirilen artifact manifestini doğrula
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          python3 opera-builder-verify-artifacts.py "$ARCH"
+
       - name: Mimariye özel release'i güncelle
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

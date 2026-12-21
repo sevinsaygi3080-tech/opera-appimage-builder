@@ -48,7 +48,7 @@ bash opera-builder-test.sh
 bash opera-builder-apt-test.sh
 ```
 
-`opera-builder-test.sh` indirme yapmayan birim testleridir ve üretim koduyla aynı yardımcı fonksiyonları `opera-builder-lib.sh` dosyasından yükler. `opera-builder-apt-test.sh` CI'da geçici GPG anahtarı üretip imza, pinned fingerprint ve bozulmuş InRelease reddini kriptografik olarak sınar (5 kontrol). `opera-builder-smoke-test-checks.sh` geçerli, bozuk ve eksik checksum manifestleri için smoke-test bütünlük kapısını yerel ELF fixture'larıyla sınar. Build CI ayrıca `SHA256SUMS` içeriğini doğrular, her AppImage'ın manifestte yer aldığını kontrol eder; ardından oluşturulan her AppImage'ı hedef mimari açısından doğrular ve FUSE gerektirmeyen extract-and-run modunda headless `--version` başlatma testi yapar (`opera-builder-smoke-test.sh`).
+`opera-builder-test.sh` indirme yapmayan birim testleridir ve üretim koduyla aynı yardımcı fonksiyonları `opera-builder-lib.sh` dosyasından yükler. `opera-builder-apt-test.sh` CI'da geçici GPG anahtarı üretip imza, pinned fingerprint ve bozulmuş InRelease reddini kriptografik olarak sınar (5 kontrol). `opera-builder-smoke-test-checks.sh` geçerli, bozuk ve eksik checksum manifestleri için smoke-test bütünlük kapısını yerel ELF fixture'larıyla sınar. `opera-builder-artifact-test.sh`, release artifact doğrulayıcısını sağlam fixture'larla ve mimari/hash/set uyuşmazlıklarıyla test eder. Build CI ayrıca `SHA256SUMS` içeriğini doğrular, her AppImage'ın manifestte yer aldığını kontrol eder; ardından oluşturulan her AppImage'ı hedef mimari açısından doğrular ve FUSE gerektirmeyen extract-and-run modunda headless `--version` başlatma testi yapar (`opera-builder-smoke-test.sh`).
 
 ## CI (GitHub Actions)
 
@@ -59,7 +59,7 @@ bash opera-builder-apt-test.sh
 3. `opera-builder.sh` çalıştırır, testleri geçer.
 4. Mimariye özel release tag'ine AppImage + zsync + SHA256SUMS + versions.json yükler (`x86_64`: `continuous`, `aarch64`: `continuous-aarch64`).
 
-Workflow'lar Ubuntu 24.04 runner'larını ve GitHub Actions'ların Node 24 kullanan sürümlerini tam commit SHA'larıyla sabitler. `GITHUB_TOKEN` için varsayılan izin yalnızca `contents: read`; `contents: write` sadece release yayımlama işinde verilir. Ayrı `tests.yml` workflow'u push ve pull request'lerde indirme/build yapmadan shell, helper ve imza testlerini çalıştırır.
+Workflow'lar Ubuntu 24.04 runner'larını ve GitHub Actions'ların Node 24 kullanan sürümlerini tam commit SHA'larıyla sabitler. Release job'ı artifact indirdikten sonra `SHA256SUMS` ve `versions.json` içeriğini yeniden doğrular; yalnızca tam üç kanalı ve eşleşen AppImage dosyalarını yayımlar. `GITHUB_TOKEN` için varsayılan izin yalnızca `contents: read`; `contents: write` sadece release yayımlama işinde verilir. Ayrı `tests.yml` workflow'u push ve pull request'lerde indirme/build yapmadan shell, helper ve imza testlerini çalıştırır.
 
 Manuel tetiklemek için:
 ```

@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# Offline tests for release artifact verification.
+set -euo pipefail
+
+SCRIPT_DIR=$(CDPATH= cd "$(dirname "$0")" && pwd)
+ARCH=x86_64
+fixture=$(mktemp -d)
+trap 'rm -rf -- "$fixture"' EXIT
+
+for channel in stable beta developer; do
+    printf 'artifact fixture for %s\n' "$channel" \
+        > "$fixture/Opera-Web-Browser-${channel}-1.2.3.4-${ARCH}.AppImage"
+done
+
+python3 - "$fixture" "$ARCH" <<'PY'
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+arch = sys.argv[2]
+channels = {}
+checksums = []
+for channel in ("stable", "beta", "developer"):
+    filename = f"Opera-Web-Browser-{channel}-1.2.3.4-{arch}.AppImage"
+    digest = hashlib.sha256((root / filename).read_bytes()).hexdigest()
+    channels[channel] = {"file": filename, "sha256": digest}
+    checksums.append(f"{digest}  {filename}")
+(root / "versions.json").write_text(
+    json.dumps({"arch": arch, "channels": channels}), encoding="utf-8"
+)
+(root / "SHA256SUMS").write_text("\n".join(checksums) + "\n", encoding="utf-8")
+PY
+cp "$fixture/SHA256SUMS" "$fixture/valid-SHA256SUMS"
+cp "$fixture/versions.json" "$fixture/valid-versions.json"
+
+verify() {
+    (cd "$fixture" && python3 "$SCRIPT_DIR/opera-builder-verify-artifacts.py" "$ARCH")
+}
+expect_rejection() {
+    local description="$1"
+    if verify >/dev/null 2>&1; then
+        printf '[FAIL] %s was accepted\n' "$description" >&2
+        exit 1
+    fi
+    printf '[PASS] %s rejected\n' "$description"
+}
+
+verify
+printf '[PASS] valid artifact set accepted\n'
+
+printf '%064d  %s\n' 0 "Opera-Web-Browser-stable-1.2.3.4-${ARCH}.AppImage" > "$fixture/SHA256SUMS"
+expect_rejection 'corrupted or incomplete checksum manifest'
+cp "$fixture/valid-SHA256SUMS" "$fixture/SHA256SUMS"
+
+python3 - "$fixture/versions.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+data = json.loads(path.read_text(encoding="utf-8"))
+data["arch"] = "aarch64"
+path.write_text(json.dumps(data), encoding="utf-8")
+PY
+expect_rejection 'architecture mismatch'
+cp "$fixture/valid-versions.json" "$fixture/versions.json"
+
+python3 - "$fixture" <<'PY'
+import hashlib
+import json
+import sys
+from pathlib import Path
+root = Path(sys.argv[1])
+path = root / "versions.json"
+data = json.loads(path.read_text(encoding="utf-8"))
+data["arch"] = "x86_64"
+data["channels"]["stable"]["sha256"] = "0" * 64
+path.write_text(json.dumps(data), encoding="utf-8")
+checksums = []
+for channel in ("stable", "beta", "developer"):
+    filename = f"Opera-Web-Browser-{channel}-1.2.3.4-x86_64.AppImage"
+    digest = hashlib.sha256((root / filename).read_bytes()).hexdigest()
+    checksums.append(f"{digest}  {filename}")
+(root / "SHA256SUMS").write_text("\n".join(checksums) + "\n", encoding="utf-8")
+PY
+expect_rejection 'versions.json digest mismatch'
+cp "$fixture/valid-versions.json" "$fixture/versions.json"
+cp "$fixture/valid-SHA256SUMS" "$fixture/SHA256SUMS"
+
+python3 - "$fixture" <<'PY'
+import hashlib
+import sys
+from pathlib import Path
+root = Path(sys.argv[1])
+filename = "Opera-Web-Browser-extra-1.2.3.4-x86_64.AppImage"
+(root / filename).write_bytes(b"unexpected artifact\n")
+(root / "SHA256SUMS").write_text(
+    (root / "SHA256SUMS").read_text(encoding="utf-8")
+    + f"{hashlib.sha256((root / filename).read_bytes()).hexdigest()}  {filename}\n",
+    encoding="utf-8",
+)
+PY
+expect_rejection 'unexpected AppImage'
