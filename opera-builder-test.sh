@@ -73,6 +73,7 @@ _log "=== _atomic_cache_copy ==="
 cache_race=$(mktemp -d)
 printf 'cache payload from writer one\n' > "$cache_race/one"
 printf 'cache payload from writer two\n' > "$cache_race/two"
+chmod 0640 "$cache_race/one" "$cache_race/two"
 _atomic_cache_copy "$cache_race/one" "$cache_race/shared" & cache_pid1=$!
 _atomic_cache_copy "$cache_race/two" "$cache_race/shared" & cache_pid2=$!
 wait "$cache_pid1" && cache_status1=0 || cache_status1=$?
@@ -84,6 +85,8 @@ case "$cache_content" in
         _assert "önbellek hedefi kısmi değil" "ok" "ok" ;;
     *) _assert "önbellek hedefi kısmi değil" "bad" "ok" ;;
 esac
+cache_mode=$(stat -c '%a' "$cache_race/shared")
+_assert "önbellek dosyası kaynak izinlerini korudu" "$cache_mode" "640"
 cache_parts=$(find "$cache_race" -maxdepth 1 -name 'shared.tmp.*' -print | wc -l | tr -d ' ')
 _assert "önbellek geçici dosyası kalmadı" "$cache_parts" "0"
 rm -rf "$cache_race"

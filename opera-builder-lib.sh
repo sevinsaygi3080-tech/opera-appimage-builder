@@ -94,7 +94,8 @@ _atomic_cache_copy() {
 
     mkdir -p "$(dirname "$dst")" || return 1
     tmp=$(mktemp "${dst}.tmp.XXXXXX") || return 1
-    if ! cp -- "$src" "$tmp" || [ ! -s "$tmp" ]; then
+    if ! cp -- "$src" "$tmp" || [ ! -s "$tmp" ] \
+        || ! chmod --reference="$src" -- "$tmp"; then
         rm -f -- "$tmp"
         return 1
     fi
