@@ -30,7 +30,7 @@ case "$ARCH" in
         DEB_ARCH="amd64"
         APPIMAGE_ARCH="x86_64"
         WIDEVINE_PLATFORM="linux_x64"
-        CHROME_DEB_URL="https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb"
+        CHROME_DEB_REPO_URL="https://dl.google.com/linux/chrome/deb"
         APPIMAGETOOL_ASSET="appimagetool-x86_64-linux"
         ;;
     aarch64|arm64)
@@ -38,7 +38,7 @@ case "$ARCH" in
         DEB_ARCH="arm64"
         APPIMAGE_ARCH="aarch64"
         WIDEVINE_PLATFORM="linux_arm64"
-        CHROME_DEB_URL="https://dl.google.com/linux/direct/google-chrome-stable_current_arm64.deb"
+        CHROME_DEB_REPO_URL="https://dl.google.com/linux/chrome/deb"
         APPIMAGETOOL_ASSET="appimagetool-aarch64-linux"
         ;;
     *)
@@ -46,6 +46,11 @@ case "$ARCH" in
         exit 1
         ;;
 esac
+
+OPERA_KEY_URL="https://deb.opera.com/archive.key"
+OPERA_KEY_FINGERPRINT="6C86BE214648376680CA957B11EE8C00B693A745"
+GOOGLE_KEY_URL="https://dl.google.com/linux/linux_signing_key.pub"
+GOOGLE_KEY_FINGERPRINT="EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796"
 
 if [ -z "${APPIMAGE_RELEASE_TAG:-}" ]; then
     if [ "$APPIMAGE_ARCH" = "aarch64" ]; then
@@ -80,7 +85,7 @@ require_cmd() {
     command -v "$1" >/dev/null 2>&1 || _die "Required command not found: $1"
 }
 
-for cmd in curl grep sed sort tail head find dpkg-deb basename readlink dd od awk readelf jq sha256sum stat mktemp; do
+for cmd in curl grep sed sort tail head find dpkg dpkg-deb basename readlink dd od awk readelf jq sha256sum stat mktemp gpg gpgv gzip; do
     require_cmd "$cmd"
 done
 
@@ -89,6 +94,7 @@ WIDEVINE_CACHE_MAX_AGE_DAYS="${WIDEVINE_CACHE_MAX_AGE_DAYS:-30}"
     && [ "$WIDEVINE_CACHE_MAX_AGE_DAYS" -le 3650 ] \
     || _die "WIDEVINE_CACHE_MAX_AGE_DAYS must be an integer between 0 and 3650"
 WIDEVINE_CACHE_MAX_AGE_SECONDS=$((WIDEVINE_CACHE_MAX_AGE_DAYS * 86400))
+ALLOW_UNVERIFIED_WIDEVINE="${ALLOW_UNVERIFIED_WIDEVINE:-0}"
 
 if [ "$EUID" -ne 0 ]; then
     if [ -n "$(command -v sudo)" ]; then
@@ -112,6 +118,84 @@ _download_file() {
     fi
 
     mv "$tmp" "$target" || _die "Could not move $tmp to $target"
+}
+
+_prepare_apt_key() {
+    local key_url="$1"
+    local expected_fingerprint="$2"
+    local key_dir="$3"
+    local armored_key="$key_dir/signing-key.asc"
+    local keyring="$key_dir/signing-key.gpg"
+    local actual_fingerprint
+
+    mkdir -p "$key_dir" || _die "Could not create APT key directory: $key_dir"
+    _download_file "$key_url" "$armored_key"
+    actual_fingerprint=$(gpg --batch --no-options --show-keys --with-colons --fingerprint "$armored_key" \
+        | awk -F: '$1 == "pub" { primary = 1; next } $1 == "sub" { primary = 0; next } $1 == "fpr" && primary { print toupper($10) }') \
+        || _die "Could not inspect APT signing key from $key_url"
+    grep -Fxq "$expected_fingerprint" <<< "$actual_fingerprint" \
+        || _die "Expected APT signing-key fingerprint $expected_fingerprint was not present in $key_url (found: ${actual_fingerprint//$'\n'/, })"
+    gpg --batch --no-options --yes --dearmor --output "$keyring" "$armored_key" \
+        || _die "Could not prepare APT signing key from $key_url"
+    printf '%s\n' "$keyring"
+}
+
+_verify_apt_inrelease_signature() {
+    local keyring="$1"
+    local inrelease="$2"
+    local expected_fingerprint="$3"
+    local status
+
+    status=$(gpgv --status-fd 1 --keyring "$keyring" "$inrelease" 2>&1) \
+        || { _err "$status"; _die "APT repository signature verification failed: $inrelease"; }
+    if ! awk -v expected="${expected_fingerprint^^}" '
+        $1 == "[GNUPG:]" && $2 == "VALIDSIG" && (toupper($3) == expected || toupper($NF) == expected) { valid = 1 }
+        END { exit !valid }
+    ' <<< "$status"; then
+        _err "$status"
+        _die "APT repository was not signed by the pinned key $expected_fingerprint: $inrelease"
+    fi
+}
+
+_verified_apt_package() {
+    local repo_url="$1"
+    local suite="$2"
+    local component="$3"
+    local package="$4"
+    local arch="$5"
+    local work_dir="$6"
+    local keyring="$7"
+    local fingerprint="$8"
+    local release_url="$repo_url/dists/$suite/InRelease"
+    local inrelease="$work_dir/InRelease"
+    local index_path="$component/binary-$arch/Packages.gz"
+    local index_url="$repo_url/dists/$suite/$index_path"
+    local packages_gz="$work_dir/Packages.gz"
+    local packages_file="$work_dir/Packages"
+    local index_metadata index_sha index_size actual_size record version filename package_sha
+
+    mkdir -p "$work_dir" || _die "Could not create APT metadata directory: $work_dir"
+    _download_file "$release_url" "$inrelease"
+    _verify_apt_inrelease_signature "$keyring" "$inrelease" "$fingerprint"
+    _verify_inrelease_freshness "$inrelease" \
+        || _die "APT repository metadata is expired, stale, or has an invalid Date: $release_url"
+
+    index_metadata=$(_release_index_entry "$inrelease" "$index_path") \
+        || _die "Signed APT metadata does not list $index_path"
+    IFS=$'\t' read -r index_sha index_size <<< "$index_metadata"
+    _download_file "$index_url" "$packages_gz"
+    actual_size=$(wc -c < "$packages_gz" | tr -d ' ')
+    [ "$actual_size" = "$index_size" ] \
+        || _die "APT package index size does not match signed metadata: $index_url"
+    _verify_sha256 "$packages_gz" "$index_sha"
+    gzip -dc -- "$packages_gz" > "$packages_file" \
+        || _die "Could not decompress verified APT package index: $index_url"
+
+    record=$(_apt_latest_package "$packages_file" "$package" "$arch") \
+        || _die "No signed package metadata found for $package ($arch)"
+    IFS=$'\t' read -r version filename package_sha <<< "$record"
+    printf '%s\t%s\t%s\t%s\t%s\n' \
+        "$version" "$filename" "$package_sha" "$release_url" "$fingerprint"
 }
 
 _github_release_asset() {
@@ -165,32 +249,59 @@ _verify_sha256 ./appimagetool "$APPIMAGETOOL_SHA256"
 _verify_elf_arch ./appimagetool
 chmod a+x ./appimagetool || _die "Could not make appimagetool executable"
 
+CHROME_DEB_URL=""
+CHROME_DEB_RELEASE_URL=""
+CHROME_DEB_KEY_FINGERPRINT=""
+CHROME_DEB_REPO_VERIFIED=false
 CHROME_DEB_VERSION=""
 CHROME_DEB_SHA256=""
 WIDEVINE_VERSION=""
 
 if [ ! -s ./libwidevinecdm.so ]; then
     cached_widevine="$CACHE_DIR/libwidevinecdm.so"
+    cache_reused=0
 
     if [ -s "$cached_widevine" ] \
         && [ "$WIDEVINE_CACHE_MAX_AGE_DAYS" -gt 0 ] \
         && _cache_is_fresh "$cached_widevine" "$WIDEVINE_CACHE_MAX_AGE_SECONDS"; then
-        _log "Using fresh cached Widevine: $cached_widevine"
         cp "$cached_widevine" ./libwidevinecdm.so || _die "Could not copy cached Widevine"
         cached_widevine_sha=$(sha256sum -- ./libwidevinecdm.so | awk '{print $1}')
         cache_provenance_file="$CACHE_DIR/widevine-provenance.json"
         if [ -s "$cache_provenance_file" ] \
             && cache_provenance=$(_widevine_cache_provenance "$cache_provenance_file" "$cached_widevine_sha"); then
-            IFS=$'\t' read -r WIDEVINE_VERSION CHROME_DEB_URL CHROME_DEB_VERSION CHROME_DEB_SHA256 \
-                <<< "$cache_provenance"
-            _log "Widevine version (cached): ${WIDEVINE_VERSION:-unknown}"
+            IFS=$'\t' read -r WIDEVINE_VERSION CHROME_DEB_URL CHROME_DEB_RELEASE_URL \
+                CHROME_DEB_KEY_FINGERPRINT CHROME_DEB_VERSION CHROME_DEB_SHA256 \
+                CHROME_DEB_REPO_VERIFIED <<< "$cache_provenance"
+            if [ "$CHROME_DEB_REPO_VERIFIED" = true ]; then
+                cache_reused=1
+                _log "Using fresh Widevine cache with verified package provenance: $cached_widevine"
+                _log "Widevine version (cached): ${WIDEVINE_VERSION:-unknown}"
+            else
+                _warn "Cached Widevine has no verified Chrome repository provenance; refreshing it."
+            fi
         else
-            _warn "Widevine cache provenance is missing or does not match the cached binary."
+            _warn "Widevine cache provenance is missing or does not match the cached binary; refreshing it."
         fi
-    else
+        if [ "$cache_reused" -ne 1 ]; then
+            rm -f -- ./libwidevinecdm.so
+        fi
+    fi
+
+    if [ "$cache_reused" -ne 1 ]; then
         if [ -s "$cached_widevine" ]; then
-            _warn "Cached Widevine is expired (maximum age: ${WIDEVINE_CACHE_MAX_AGE_DAYS} days); refreshing it."
+            _warn "Cached Widevine is stale or lacks verified provenance; refreshing it."
         fi
+        google_keyring=$(_prepare_apt_key "$GOOGLE_KEY_URL" "$GOOGLE_KEY_FINGERPRINT" "$WORK_DIR/google-apt-key")
+        chrome_metadata=$(_verified_apt_package "$CHROME_DEB_REPO_URL" stable main \
+            google-chrome-stable "$DEB_ARCH" "$WORK_DIR/google-apt-metadata" \
+            "$google_keyring" "$GOOGLE_KEY_FINGERPRINT")
+        IFS=$'\t' read -r chrome_expected_version chrome_filename chrome_expected_sha \
+            CHROME_DEB_RELEASE_URL CHROME_DEB_KEY_FINGERPRINT <<< "$chrome_metadata"
+        case "$chrome_filename" in
+            "pool/main/g/google-chrome-stable/google-chrome-stable_${chrome_expected_version}_${DEB_ARCH}.deb") ;;
+            *) _die "Unexpected Chrome package path in signed metadata: $chrome_filename" ;;
+        esac
+        CHROME_DEB_URL="$CHROME_DEB_REPO_URL/$chrome_filename"
         chrome_deb="$WORK_DIR/google-chrome-stable_current_${DEB_ARCH}.deb"
         # BUILD_ID ile benzersiz isim — paralel çalışmada çakışma olmaz (#6)
         extract_dir="$WORK_DIR/chrome-extract-${BUILD_ID}"
@@ -199,12 +310,14 @@ if [ ! -s ./libwidevinecdm.so ]; then
         mkdir -p "$extract_dir" || _die "Could not create chrome extract directory"
 
         _download_file "$CHROME_DEB_URL" "$chrome_deb"
-        chrome_version=$(_validate_deb_package "$chrome_deb" google-chrome-stable "$DEB_ARCH") \
-            || _die "Chrome package metadata validation failed"
+        _verify_sha256 "$chrome_deb" "$chrome_expected_sha"
+        chrome_version=$(_validate_deb_package "$chrome_deb" google-chrome-stable "$DEB_ARCH" \
+            "$chrome_expected_version") || _die "Chrome package metadata validation failed"
         chrome_deb_sha256=$(sha256sum -- "$chrome_deb" | awk '{print $1}')
         CHROME_DEB_VERSION="$chrome_version"
         CHROME_DEB_SHA256="$chrome_deb_sha256"
-        _log "Validated Chrome $chrome_version package metadata (SHA-256: $chrome_deb_sha256)"
+        CHROME_DEB_REPO_VERIFIED=true
+        _log "Verified Chrome $chrome_version package against signed repository metadata (SHA-256: $chrome_deb_sha256)"
 
         dpkg-deb -x "$chrome_deb" "$extract_dir" || _die "Could not extract Chrome package"
 
@@ -237,9 +350,12 @@ if [ ! -s ./libwidevinecdm.so ]; then
                     --arg widevine_sha256 "$cached_widevine_sha" \
                     --arg widevine_version "${WIDEVINE_VERSION:-unknown}" \
                     --arg chrome_url "$CHROME_DEB_URL" \
+                    --arg chrome_release_url "$CHROME_DEB_RELEASE_URL" \
+                    --arg chrome_key_fingerprint "$CHROME_DEB_KEY_FINGERPRINT" \
                     --arg chrome_version "$CHROME_DEB_VERSION" \
                     --arg chrome_sha256 "$CHROME_DEB_SHA256" \
-                    '{widevine_sha256:$widevine_sha256,widevine_version:$widevine_version,chrome_deb:{url:$chrome_url,version:$chrome_version,sha256:$chrome_sha256}}' \
+                    --argjson chrome_repo_verified "$CHROME_DEB_REPO_VERIFIED" \
+                    '{widevine_sha256:$widevine_sha256,widevine_version:$widevine_version,chrome_deb:{url:$chrome_url,release_url:$chrome_release_url,key_fingerprint:$chrome_key_fingerprint,version:$chrome_version,sha256:$chrome_sha256,sha256_verified:$chrome_repo_verified,repository_signature_verified:$chrome_repo_verified}}' \
                     > "$cache_provenance_tmp" \
                 && mv -f -- "$cache_provenance_tmp" "$CACHE_DIR/widevine-provenance.json"; then
                 _log "Widevine cached with matching provenance at $cached_widevine"
@@ -250,6 +366,24 @@ if [ ! -s ./libwidevinecdm.so ]; then
         else
             _warn "Could not update Widevine cache at $cached_widevine"
         fi
+    fi
+else
+    local_widevine_sha=$(sha256sum -- ./libwidevinecdm.so | awk '{print $1}')
+    cache_provenance_file="$CACHE_DIR/widevine-provenance.json"
+    if [ -s "$cache_provenance_file" ] \
+        && cache_provenance=$(_widevine_cache_provenance "$cache_provenance_file" "$local_widevine_sha"); then
+        IFS=$'\t' read -r WIDEVINE_VERSION CHROME_DEB_URL CHROME_DEB_RELEASE_URL \
+            CHROME_DEB_KEY_FINGERPRINT CHROME_DEB_VERSION CHROME_DEB_SHA256 \
+            CHROME_DEB_REPO_VERIFIED <<< "$cache_provenance"
+    else
+        case "${ALLOW_UNVERIFIED_WIDEVINE,,}" in
+            1|true|yes)
+                _warn "Using pre-existing Widevine without verified Chrome repository provenance by explicit opt-in."
+                ;;
+            *)
+                _die "Pre-existing libwidevinecdm.so lacks verified provenance; remove it or explicitly set ALLOW_UNVERIFIED_WIDEVINE=1"
+                ;;
+        esac
     fi
 fi
 
@@ -335,42 +469,32 @@ fi
 _verify_elf_arch ./libffmpeg.so
 FFMPEG_ACTUAL_SHA256=$(sha256sum -- ./libffmpeg.so | awk '{print $1}')
 
+OPERA_KEYRING=$(_prepare_apt_key "$OPERA_KEY_URL" "$OPERA_KEY_FINGERPRINT" "$WORK_DIR/opera-apt-key")
+
 _build_channel() {
     local channel="$1"
-    local base_url="https://deb.opera.com/opera-${channel}/pool/non-free/o/opera-${channel}/"
+    local repo_url="https://deb.opera.com/opera-${channel}"
     _log "Building Opera $channel..."
-    local page
-    if ! page=$(curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors \
-        --connect-timeout 15 --max-time 300 "$base_url" 2>/dev/null); then
-        _die "Could not read Opera $channel package index"
-    fi
+    local repo_metadata version filename expected_sha release_url key_fingerprint
+    repo_metadata=$(_verified_apt_package "$repo_url" stable non-free "opera-${channel}" \
+        "$DEB_ARCH" "$WORK_DIR/apt-opera-${channel}" "$OPERA_KEYRING" "$OPERA_KEY_FINGERPRINT")
+    IFS=$'\t' read -r version filename expected_sha release_url key_fingerprint <<< "$repo_metadata"
+    case "$filename" in
+        "pool/non-free/o/opera-${channel}/opera-${channel}_${version}_${DEB_ARCH}.deb") ;;
+        *) _die "Unexpected Opera package path in signed metadata: $filename" ;;
+    esac
 
-    local package_name
-    package_name=$(printf '%s\n' "$page" \
-        | grep -Eo 'href="[^"]+\.deb"' \
-        | sed -E 's/^href="(.*)"$/\1/' \
-        | while IFS= read -r link; do
-            link="${link%%\?*}"
-            link="${link%%#*}"
-            basename "$link"
-        done \
-        | grep -E "^opera-${channel}_[^/]+_${DEB_ARCH}\.deb$" \
-        | _ver_sort \
-        | tail -n 1 || true)
-
-    [ -n "$package_name" ] || _die "No ${DEB_ARCH} .deb package found for Opera $channel"
-
+    local package_url="$repo_url/$filename"
     local pkg_path="$WORK_DIR/${channel}.deb"
-    _download_file "${base_url}/${package_name}" "$pkg_path"
-
-    local expected_version="${package_name#opera-${channel}_}"
-    expected_version="${expected_version%_${DEB_ARCH}.deb}"
-    local version
-    version=$(_validate_deb_package "$pkg_path" "opera-${channel}" "$DEB_ARCH" "$expected_version") \
+    _download_file "$package_url" "$pkg_path"
+    _verify_sha256 "$pkg_path" "$expected_sha"
+    version=$(_validate_deb_package "$pkg_path" "opera-${channel}" "$DEB_ARCH" "$version") \
         || _die "Opera $channel package metadata validation failed"
     local package_sha256
     package_sha256=$(sha256sum -- "$pkg_path" | awk '{print $1}')
-    _log "Validated Opera $channel $version package metadata (SHA-256: $package_sha256)"
+    [ "$package_sha256" = "$expected_sha" ] \
+        || _die "Opera $channel package digest differs from signed repository metadata"
+    _log "Verified Opera $channel $version package against signed repository metadata (SHA-256: $package_sha256)"
 
     local extract_dir="$WORK_DIR/${channel}-extract-${BUILD_ID}"
     local appdir="$WORK_DIR/${channel}.AppDir"
@@ -388,7 +512,7 @@ _build_channel() {
             found_runtime=1
         done
     done
-    [ "$found_runtime" -eq 1 ] || _die "Opera runtime directory was not found in $package_name"
+    [ "$found_runtime" -eq 1 ] || _die "Opera runtime directory was not found in $filename"
 
     local desktop_candidates=()
     if [ -d "$extract_dir/usr/share/applications" ]; then
@@ -486,7 +610,8 @@ EOF
     if [ -f "${output_path}.zsync" ]; then
         _safe_move "${output_path}.zsync" "$SCRIPT_ROOT"
     fi
-    printf '%s\t%s\t%s\t%s\n' "$appimage_name" "$version" "$package_sha256" "${base_url}${package_name}" \
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
+        "$appimage_name" "$version" "$package_sha256" "$package_url" "$release_url" "$key_fingerprint" \
         > "$WORK_DIR/result-${channel}.txt" \
         || _die "Could not record output for Opera $channel"
 }
@@ -517,8 +642,9 @@ done
 # Generate manifests from this run's exact outputs, excluding stale artifacts.
 _write_build_manifests "$SCRIPT_ROOT" "$WORK_DIR" "$APPIMAGE_ARCH" "$CACHE_DIR" \
     "$APPIMAGETOOL_ASSET" "$APPIMAGETOOL_URL" "$APPIMAGETOOL_SHA256" \
-    "$LIBFFMPEG_URL" "$FFMPEG_ACTUAL_SHA256" "$LIBFFMPEG_SHA256" \
+        "$LIBFFMPEG_URL" "$FFMPEG_ACTUAL_SHA256" "$LIBFFMPEG_SHA256" \
     "$CHROME_DEB_URL" "$CHROME_DEB_VERSION" "$CHROME_DEB_SHA256" \
-    "$WIDEVINE_VERSION" "$WIDEVINE_SHA256"
+    "$WIDEVINE_VERSION" "$WIDEVINE_SHA256" \
+    "$CHROME_DEB_RELEASE_URL" "$CHROME_DEB_KEY_FINGERPRINT" "$CHROME_DEB_REPO_VERIFIED"
 _log "SHA256SUMS and versions.json written."
 _log "All Opera AppImages built successfully in $SCRIPT_ROOT"

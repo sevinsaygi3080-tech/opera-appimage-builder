@@ -141,6 +141,58 @@ else
 fi
 rm -f "$digest_tmp"
 
+_log "=== signed APT metadata parsing ==="
+apt_fixture=$(mktemp -d)
+index_sha=$(printf 'verified package index\n' | sha256sum | awk '{print $1}')
+apt_now=$(date +%s)
+apt_release_date=$(date -u -d "@$apt_now" -R)
+apt_valid_until=$(date -u -d "@$((apt_now + 120))" -R)
+cat > "$apt_fixture/InRelease" <<EOF
+Date: $apt_release_date
+Valid-Until: $apt_valid_until
+SHA256:
+ $index_sha 1234 main/binary-amd64/Packages.gz
+EOF
+index_entry=$(_release_index_entry "$apt_fixture/InRelease" main/binary-amd64/Packages.gz)
+_assert "signed Release SHA256 index entry parsed" "$index_entry" "$index_sha"$'\t'1234
+if _release_index_entry "$apt_fixture/InRelease" main/binary-arm64/Packages.gz >/dev/null 2>&1; then
+    _assert "Release'te olmayan mimari index'i reddedildi" "found" "missing"
+else
+    _assert "Release'te olmayan mimari index'i reddedildi" "missing" "missing"
+fi
+if _verify_inrelease_freshness "$apt_fixture/InRelease" "$apt_now"; then
+    _assert "güncel InRelease kabul edildi" "fresh" "fresh"
+else
+    _assert "güncel InRelease kabul edildi" "stale" "fresh"
+fi
+if _verify_inrelease_freshness "$apt_fixture/InRelease" "$((apt_now + 121))"; then
+    _assert "süresi dolmuş InRelease reddedildi" "fresh" "expired"
+else
+    _assert "süresi dolmuş InRelease reddedildi" "expired" "expired"
+fi
+cat > "$apt_fixture/Packages" <<'EOF'
+Package: example-browser
+Architecture: amd64
+Version: 1:2.10-1
+Filename: pool/main/e/example-browser_amd64.deb
+SHA256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+
+Package: example-browser
+Architecture: amd64
+Version: 1:2.9-9
+Filename: pool/main/e/example-browser_old_amd64.deb
+SHA256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+
+Package: example-browser
+Architecture: arm64
+Version: 99.0-1
+Filename: pool/main/e/example-browser_arm64.deb
+SHA256: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+EOF
+latest_apt_package=$(_apt_latest_package "$apt_fixture/Packages" example-browser amd64)
+_assert "signed index'ten doğru mimarinin en yeni sürümü seçildi" "$latest_apt_package" $'1:2.10-1\tpool/main/e/example-browser_amd64.deb\t'"$(printf 'a%.0s' {1..64})"
+rm -rf "$apt_fixture"
+
 _log "=== Widevine cache TTL ==="
 widevine_cache_tmp=$(mktemp)
 printf 'cached module placeholder\n' > "$widevine_cache_tmp"
@@ -161,16 +213,22 @@ _log "=== Widevine cache provenance binding ==="
 cache_provenance_tmp=$(mktemp)
 cache_provenance_sha=$(printf 'cached Widevine bytes\n' | sha256sum | awk '{print $1}')
 jq -n --arg sha "$cache_provenance_sha" \
-    '{widevine_sha256:$sha,widevine_version:"4.5.6.7",chrome_deb:{url:"https://example.invalid/chrome.deb",version:"125.0.0.0",sha256:"abc"}}' \
+    '{widevine_sha256:$sha,widevine_version:"4.5.6.7",chrome_deb:{url:"https://example.invalid/chrome.deb",release_url:"https://example.invalid/InRelease",key_fingerprint:"EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796",version:"125.0.0.0",sha256:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",sha256_verified:true,repository_signature_verified:true}}' \
     > "$cache_provenance_tmp"
 cache_provenance=$(_widevine_cache_provenance "$cache_provenance_tmp" "$cache_provenance_sha")
-_assert "cache provenance digest eşleşince okunuyor" "$cache_provenance" $'4.5.6.7\thttps://example.invalid/chrome.deb\t125.0.0.0\tabc'
+_assert "cache provenance digest eşleşince okunuyor" "$cache_provenance" $'4.5.6.7\thttps://example.invalid/chrome.deb\thttps://example.invalid/InRelease\tEB4C1BFD4F042F6DDDCCEC917721F63BD38B4796\t125.0.0.0\t'"$(printf 'a%.0s' {1..64})"$'\ttrue'
 if _widevine_cache_provenance "$cache_provenance_tmp" "$(printf '%064d' 0)" >/dev/null 2>&1; then
     _assert "farklı Widevine digest'ine ait provenance reddediliyor" "accepted" "rejected"
 else
     _assert "farklı Widevine digest'ine ait provenance reddediliyor" "rejected" "rejected"
 fi
-rm -f "$cache_provenance_tmp"
+jq '.chrome_deb.repository_signature_verified = false' "$cache_provenance_tmp" > "$cache_provenance_tmp.unverified"
+if _widevine_cache_provenance "$cache_provenance_tmp.unverified" "$cache_provenance_sha" >/dev/null 2>&1; then
+    _assert "imzasız Chrome provenance cache'te kabul edilmiyor" "accepted" "rejected"
+else
+    _assert "imzasız Chrome provenance cache'te kabul edilmiyor" "rejected" "rejected"
+fi
+rm -f "$cache_provenance_tmp" "$cache_provenance_tmp.unverified"
 
 _log "=== unverified FFmpeg opt-in policy ==="
 policy_digest=$(printf 'trusted digest test\n' | sha256sum | awk '{print $1}')
@@ -224,8 +282,10 @@ for channel in stable beta developer; do
     fname="Opera-Web-Browser-${channel}-9.8.7.6-${APPIMAGE_ARCH}.AppImage"
     printf 'test Debian input for %s\n' "$channel" > "$manifest_work/opera-${channel}.deb"
     package_sha=$(sha256sum "$manifest_work/opera-${channel}.deb" | awk '{print $1}')
-    printf '%s\t%s\t%s\t%s\n' "$fname" 9.8.7.6 "$package_sha" \
-        "https://example.invalid/${channel}.deb" > "$manifest_work/result-${channel}.txt"
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$fname" 9.8.7.6 "$package_sha" \
+        "https://example.invalid/${channel}.deb" \
+        "https://example.invalid/opera-${channel}/dists/stable/InRelease" \
+        6C86BE214648376680CA957B11EE8C00B693A745 > "$manifest_work/result-${channel}.txt"
     printf 'test image for %s\n' "$channel" > "$manifest_root/$fname"
 done
 printf 'old build\n' > "$manifest_root/Opera-Web-Browser-stable-1.0.0.0-${APPIMAGE_ARCH}.AppImage"
@@ -234,7 +294,8 @@ _write_build_manifests "$manifest_root" "$manifest_work" "$APPIMAGE_ARCH" "$mani
     appimagetool-x86_64-linux https://example.invalid/appimagetool "$policy_digest" \
     https://example.invalid/libffmpeg.so "$policy_digest" "$policy_digest" \
     https://example.invalid/chrome.deb 125.0.0.0 "$policy_digest" \
-    4.5.6.7 "$policy_digest"
+    4.5.6.7 "$policy_digest" \
+    https://example.invalid/google-chrome/InRelease EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796 true
 channel_count=$(jq '.channels | length' "$manifest_root/versions.json")
 _assert "yalnızca bu build'in üç kanalı yazıldı" "$channel_count" "3"
 stale_in_sums=$(grep -c '1.0.0.0' "$manifest_root/SHA256SUMS" || true)
@@ -247,10 +308,14 @@ _assert "build girdisi digest'i manifestte saklandı" "$provenance_tool_sha" "$p
 provenance_deb_sha=$(jq -r '.channels.stable.deb.sha256' "$manifest_root/versions.json")
 expected_deb_sha=$(sha256sum "$manifest_work/opera-stable.deb" | awk '{print $1}')
 _assert "Opera .deb digest'i manifestte saklandı" "$provenance_deb_sha" "$expected_deb_sha"
+opera_repo_verified=$(jq -r '.channels.stable.deb.repository_signature_verified' "$manifest_root/versions.json")
+_assert "Opera signed repository metadata doğrulaması manifestte" "$opera_repo_verified" "true"
 chrome_signature_status=$(jq -r '.build_inputs.chrome_deb.signature_verified' "$manifest_root/versions.json")
 _assert "imzası doğrulanmayan Chrome girdisi açıkça işaretlendi" "$chrome_signature_status" "false"
 chrome_digest_status=$(jq -r '.build_inputs.chrome_deb.sha256_verified' "$manifest_root/versions.json")
-_assert "Chrome yerel hash'i upstream doğrulama sayılmadı" "$chrome_digest_status" "false"
+_assert "Chrome .deb özeti imzalı Packages index'iyle doğrulandı" "$chrome_digest_status" "true"
+chrome_repo_status=$(jq -r '.build_inputs.chrome_deb.repository_signature_verified' "$manifest_root/versions.json")
+_assert "Chrome repository imzası manifestte kayıtlı" "$chrome_repo_status" "true"
 widevine_digest_status=$(jq -r '.build_inputs.widevine.sha256_verified' "$manifest_root/versions.json")
 _assert "Widevine upstream checksum doğrulaması olmadığı belirtildi" "$widevine_digest_status" "false"
 ffmpeg_digest_status=$(jq -r '.build_inputs.ffmpeg.sha256_verified' "$manifest_root/versions.json")

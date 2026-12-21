@@ -156,7 +156,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
-            curl dpkg binutils coreutils findutils jq
+            curl dpkg binutils coreutils findutils jq gnupg gpgv gzip
 
       - name: AppImage'ları oluştur
         run: |

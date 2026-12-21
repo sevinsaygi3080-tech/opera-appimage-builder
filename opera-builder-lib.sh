@@ -75,12 +75,96 @@ _require_sha256_or_opt_in() {
     esac
 }
 
+_release_index_entry() {
+    local inrelease_file="$1"
+    local index_path="$2"
+    local entry
+
+    entry=$(awk -v target="$index_path" '
+        /^SHA256:/ { in_sha256 = 1; next }
+        in_sha256 && /^[[:alnum:]][[:alnum:]-]*:/ { exit }
+        in_sha256 && $3 == target { print $1 "\t" $2; exit }
+    ' "$inrelease_file") || return 1
+    [ -n "$entry" ] || return 1
+    local digest="${entry%%$'\t'*}"
+    local size="${entry#*$'\t'}"
+    [[ "$digest" =~ ^[[:xdigit:]]{64}$ && "$size" =~ ^[0-9]+$ ]] || return 1
+    printf '%s\t%s\n' "${digest,,}" "$size"
+}
+
+_apt_package_records() {
+    local packages_file="$1"
+    local expected_package="$2"
+    local expected_arch="$3"
+
+    awk -v package="$expected_package" -v arch="$expected_arch" '
+        BEGIN { RS = ""; FS = "\n" }
+        {
+            p = a = v = f = h = ""
+            for (i = 1; i <= NF; i++) {
+                if ($i ~ /^Package: /) { p = substr($i, 10) }
+                else if ($i ~ /^Architecture: /) { a = substr($i, 15) }
+                else if ($i ~ /^Version: /) { v = substr($i, 10) }
+                else if ($i ~ /^Filename: /) { f = substr($i, 11) }
+                else if ($i ~ /^SHA256: /) { h = substr($i, 9) }
+            }
+            if (p == package && a == arch && v != "" && f != "" && length(h) == 64 && h ~ /^[[:xdigit:]]+$/) {
+                printf "%s\t%s\t%s\n", v, f, tolower(h)
+            }
+        }
+    ' "$packages_file"
+}
+
+_apt_latest_package() {
+    local packages_file="$1"
+    local expected_package="$2"
+    local expected_arch="$3"
+    local records version filename digest best_version="" best_filename="" best_digest=""
+
+    records=$(_apt_package_records "$packages_file" "$expected_package" "$expected_arch") || return 1
+    while IFS=$'\t' read -r version filename digest; do
+        [ -n "$version" ] || continue
+        if [ -z "$best_version" ] || dpkg --compare-versions "$version" gt "$best_version"; then
+            best_version="$version"
+            best_filename="$filename"
+            best_digest="$digest"
+        fi
+    done <<< "$records"
+    [ -n "$best_version" ] || return 1
+    printf '%s\t%s\t%s\n' "$best_version" "$best_filename" "$best_digest"
+}
+
+_verify_inrelease_freshness() {
+    local inrelease_file="$1"
+    local now="${2:-$(date +%s)}"
+    local date_text valid_until_text date_epoch valid_until_epoch
+
+    date_text=$(awk -F': ' '$1 == "Date" { print substr($0, 7); exit }' "$inrelease_file")
+    valid_until_text=$(awk -F': ' '$1 == "Valid-Until" { print substr($0, 13); exit }' "$inrelease_file")
+    [ -n "$date_text" ] || return 1
+    date_epoch=$(date -u -d "$date_text" +%s 2>/dev/null) || return 1
+    [[ "$now" =~ ^[0-9]+$ ]] || return 1
+    (( date_epoch <= now + 900 && date_epoch >= now - 604800 )) || return 1
+    if [ -n "$valid_until_text" ]; then
+        valid_until_epoch=$(date -u -d "$valid_until_text" +%s 2>/dev/null) || return 1
+        (( now <= valid_until_epoch )) || return 1
+    fi
+    return 0
+}
+
 _widevine_cache_provenance() {
     local metadata_file="$1"
     local expected_widevine_sha="$2"
     jq -er --arg sha256 "$expected_widevine_sha" '
-        select(.widevine_sha256 == $sha256)
-        | [(.widevine_version // ""), (.chrome_deb.url // ""), (.chrome_deb.version // ""), (.chrome_deb.sha256 // "")]
+        select(.widevine_sha256 == $sha256
+            and .chrome_deb.repository_signature_verified == true
+            and .chrome_deb.sha256_verified == true
+            and (.chrome_deb.url | type == "string" and length > 0)
+            and (.chrome_deb.release_url | type == "string" and length > 0)
+            and (.chrome_deb.key_fingerprint | type == "string" and test("^[A-Fa-f0-9]{40}$"))
+            and (.chrome_deb.version | type == "string" and length > 0)
+            and (.chrome_deb.sha256 | type == "string" and test("^[A-Fa-f0-9]{64}$")))
+        | [(.widevine_version // "unknown"), .chrome_deb.url, .chrome_deb.release_url, .chrome_deb.key_fingerprint, .chrome_deb.version, .chrome_deb.sha256, (.chrome_deb.repository_signature_verified | tostring)]
         | @tsv
     ' "$metadata_file"
 }
@@ -193,18 +277,24 @@ _write_build_manifests() {
     local chrome_sha="${13:-}"
     local widevine_version="${14:-}"
     local widevine_sha="${15:-}"
+    local chrome_release_url="${16:-}"
+    local chrome_key_fingerprint="${17:-}"
+    local chrome_repo_verified="${18:-false}"
     local channel result_file fname appimage version appimage_sha size
-    local deb_version deb_sha deb_url sum_tmp versions_tmp first channel_json channels_json
+    local deb_version deb_sha deb_url deb_release_url deb_key_fingerprint sum_tmp versions_tmp first channel_json channels_json
     local ffmpeg_verified
     local -a appimage_names=()
 
     for channel in stable beta developer; do
         result_file="$work_dir/result-${channel}.txt"
         [ -s "$result_file" ] || _die "Build result is missing for Opera $channel"
-        IFS=$'\t' read -r fname deb_version deb_sha deb_url < "$result_file" \
+        IFS=$'\t' read -r fname deb_version deb_sha deb_url deb_release_url deb_key_fingerprint < "$result_file" \
             || _die "Could not read build result for Opera $channel"
         [ -n "$fname" ] && [ -n "$deb_version" ] && [ -n "$deb_sha" ] && [ -n "$deb_url" ] \
+            && [ -n "$deb_release_url" ] && [ -n "$deb_key_fingerprint" ] \
             || _die "Incomplete package provenance for Opera $channel"
+        [[ "$deb_key_fingerprint" =~ ^[[:xdigit:]]{40}$ ]] \
+            || _die "Invalid Opera repository signing-key fingerprint for $channel"
         [[ "$deb_sha" =~ ^[[:xdigit:]]{64}$ ]] \
             || _die "Invalid Opera package SHA-256 for $channel"
         appimage="$script_root/$fname"
@@ -243,11 +333,20 @@ _write_build_manifests() {
         [[ "$chrome_sha" =~ ^[[:xdigit:]]{64}$ ]] \
             || _die "Invalid Chrome package SHA-256"
     fi
+    case "$chrome_repo_verified" in
+        true|false) ;;
+        *) _die "Invalid Chrome repository verification state" ;;
+    esac
+    if [ "$chrome_repo_verified" = true ]; then
+        [ -n "$chrome_release_url" ] && [[ "$chrome_key_fingerprint" =~ ^[[:xdigit:]]{40}$ ]] \
+            && [[ "$chrome_sha" =~ ^[[:xdigit:]]{64}$ ]] \
+            || _die "Incomplete verified Chrome repository provenance"
+    fi
 
     channels_json='{}'
     for channel in stable beta developer; do
         result_file="$work_dir/result-${channel}.txt"
-        IFS=$'\t' read -r fname deb_version deb_sha deb_url < "$result_file" \
+        IFS=$'\t' read -r fname deb_version deb_sha deb_url deb_release_url deb_key_fingerprint < "$result_file" \
             || _die "Could not read build result for Opera $channel"
         appimage="$script_root/$fname"
         case "$fname" in
@@ -267,9 +366,11 @@ _write_build_manifests() {
             --arg deb_arch "$([ "$arch" = x86_64 ] && echo amd64 || echo arm64)" \
             --arg deb_version "$deb_version" \
             --arg deb_url "$deb_url" \
+            --arg deb_release_url "$deb_release_url" \
+            --arg deb_key_fingerprint "$deb_key_fingerprint" \
             --arg deb_sha256 "$deb_sha" \
             --argjson size "$size" \
-            '{version:$version,file:$file,sha256:$sha256,size:$size,deb:{package:$deb_package,architecture:$deb_arch,version:$deb_version,url:$deb_url,sha256:$deb_sha256,sha256_verified:false,signature_verified:false}}') \
+            '{version:$version,file:$file,sha256:$sha256,size:$size,deb:{package:$deb_package,architecture:$deb_arch,version:$deb_version,url:$deb_url,sha256:$deb_sha256,sha256_verified:true,signature_verified:false,repository_signature_verified:true,repository_release_url:$deb_release_url,repository_key_fingerprint:$deb_key_fingerprint}}') \
             || _die "Could not encode Opera $channel metadata"
         channels_json=$(jq -n \
             --arg channel "$channel" \
@@ -292,10 +393,13 @@ _write_build_manifests() {
         --arg ffmpeg_expected_sha256 "$ffmpeg_expected_sha" \
         --argjson ffmpeg_verified "$ffmpeg_verified" \
         --arg chrome_url "$chrome_url" \
+        --arg chrome_release_url "$chrome_release_url" \
+        --arg chrome_key_fingerprint "$chrome_key_fingerprint" \
         --arg chrome_version "$chrome_version" \
         --arg chrome_sha256 "$chrome_sha" \
+        --argjson chrome_repo_verified "$chrome_repo_verified" \
         --argjson channels "$channels_json" \
-        '{built_at:$built_at,arch:$arch,widevine_version:$widevine_version,channels:$channels,build_inputs:{appimagetool:{asset:$appimagetool_asset,url:$appimagetool_url,sha256:$appimagetool_sha256,sha256_verified:true},ffmpeg:{url:$ffmpeg_url,sha256:$ffmpeg_actual_sha256,expected_sha256:$ffmpeg_expected_sha256,sha256_verified:$ffmpeg_verified},chrome_deb:{package:"google-chrome-stable",architecture:(if $arch == "x86_64" then "amd64" else "arm64" end),version:$chrome_version,url:$chrome_url,sha256:$chrome_sha256,sha256_verified:false,signature_verified:false},widevine:{version:$widevine_version,sha256:$widevine_sha256,sha256_verified:false}}}' \
+        '{built_at:$built_at,arch:$arch,widevine_version:$widevine_version,channels:$channels,build_inputs:{appimagetool:{asset:$appimagetool_asset,url:$appimagetool_url,sha256:$appimagetool_sha256,sha256_verified:true},ffmpeg:{url:$ffmpeg_url,sha256:$ffmpeg_actual_sha256,expected_sha256:$ffmpeg_expected_sha256,sha256_verified:$ffmpeg_verified},chrome_deb:{package:"google-chrome-stable",architecture:(if $arch == "x86_64" then "amd64" else "arm64" end),version:$chrome_version,url:$chrome_url,release_url:$chrome_release_url,key_fingerprint:$chrome_key_fingerprint,sha256:$chrome_sha256,sha256_verified:$chrome_repo_verified,signature_verified:false,repository_signature_verified:$chrome_repo_verified},widevine:{version:$widevine_version,sha256:$widevine_sha256,sha256_verified:false,source_package:"google-chrome-stable",source_package_sha256:$chrome_sha256,source_repository_signature_verified:$chrome_repo_verified}}}' \
         > "$versions_tmp" || {
             rm -f -- "$versions_tmp"
             _die "Could not write versions.json"

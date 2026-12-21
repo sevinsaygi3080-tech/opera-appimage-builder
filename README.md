@@ -5,13 +5,13 @@ Opera tarayıcısının üç kanalını (`stable`, `beta`, `developer`) resmi `.
 ## Gereksinimler
 
 ```
-curl  dpkg-deb  grep  sed  sort  find
+curl  dpkg-deb  dpkg  grep  sed  sort  find  gzip  gpg  gpgv
 basename  readlink  dd  od  awk  head  tail  readelf  jq  sha256sum
 ```
 
 Debian/Ubuntu'da tek satır:
 ```bash
-sudo apt-get install -y curl dpkg binutils coreutils findutils jq
+sudo apt-get install -y curl dpkg binutils coreutils findutils jq gnupg gpgv gzip
 ```
 
 ## Kullanım
@@ -36,13 +36,13 @@ OPERA_CACHE_DIR=/var/cache/opera-builder bash opera-builder.sh
 | `SHA256SUMS` | Tüm AppImage'ların SHA-256 özeti |
 | `versions.json` | Kanal sürümleri ve hash’leri; build girdilerinin kaynakları ve SHA-256 özetleri |
 
-Manifestteki `signature_verified` ve `sha256_verified` alanları, metadata/local hash ile upstream kriptografik doğrulamayı ayırır. Opera ve Chrome `.deb` imzaları doğrulanmaz; Widevine için burada upstream checksum doğrulaması yoktur. Bu nedenle ilgili doğrulama bayrakları `false` olarak kaydedilir; SHA-256 alanları yalnızca indirilen/build girdisi için hesaplanan yerel özettir.
+Manifestte `.deb` dosyasının bireysel imzası (`signature_verified:false`) ile APT repository imzası (`repository_signature_verified:true`) ayrıdır; `.deb` SHA-256 değerleri imzalı `Packages.gz` index'iyle doğrulanır. Widevine için bağımsız upstream checksum olmadığı `sha256_verified:false` olarak kalır; ancak build'de kullanılan cache provenance'ı hash'e bağlı ve repository imzası doğrulanmış Chrome girdisini gerektirir.
 
 ## Testler
 
 ```bash
 bash opera-builder-test.sh
-# → 37 geçti, 0 başarısız
+# → 45 geçti, 0 başarısız
 ```
 
 `opera-builder-test.sh` indirme yapmayan birim testleridir ve üretim koduyla aynı yardımcı fonksiyonları `opera-builder-lib.sh` dosyasından yükler. CI ayrıca oluşturulan her AppImage'ı hedef mimari açısından doğrular ve FUSE gerektirmeyen extract-and-run modunda headless `--version` başlatma testi yapar (`opera-builder-smoke-test.sh`).
@@ -69,13 +69,14 @@ GitHub → Actions → Build Opera AppImages → Run workflow
 | `WORK_DIR` | `./tmp/build-<id>` | Build dizini; elle belirtilirse otomatik silinmez |
 | `OPERA_CACHE_DIR` | `./.cache/opera-builder` | Mimariye özel alt dizinleri olan Widevine ve FFmpeg önbellek kökü |
 | `WIDEVINE_CACHE_MAX_AGE_DAYS` | `30` | Widevine önbelleğinin yenilenme süresi; `0` her build'de yeniler |
+| `ALLOW_UNVERIFIED_WIDEVINE` | `0` | Önceden yerleştirilmiş ve imzalı Chrome provenance'ı bulunmayan Widevine dosyasını bilerek kabul etmek için `1` yap |
 | `LIBFFMPEG_URL` | (otomatik) | FFmpeg URL'sini elle geçersiz kıl |
 | `LIBFFMPEG_SHA256` | (GitHub release API'den otomatik) | Özel FFmpeg URL'si için beklenen SHA-256 özeti |
 | `ALLOW_UNVERIFIED_LIBFFMPEG` | `0` | Digest olmayan FFmpeg kaynağını bilerek kabul etmek için `1` yap |
 | `GITHUB_REPOSITORY_OWNER` | `ivan-hc` | zsync güncelleme URL'si için sahip adı |
 | `APPIMAGE_RELEASE_TAG` | Mimariye göre: `continuous` / `continuous-aarch64` | zsync güncelleme metadata'sının release tag'i; gerektiğinde elle geçersiz kılınabilir |
 
-`appimagetool` ve otomatik GitHub FFmpeg indirmeleri GitHub Releases API'sindeki SHA-256 özetiyle doğrulanır. Özel `LIBFFMPEG_URL` kullanırken `LIBFFMPEG_SHA256` belirtin. Digest bulunmayan AUR fallback'i, özel URL veya önceden yerleştirilmiş FFmpeg varsayılan olarak build'i durdurur; yalnızca bilinçli olarak `ALLOW_UNVERIFIED_LIBFFMPEG=1` verilirse mimari kontrolüyle kabul edilir. Chrome ve Opera `.deb` paketlerinde beklenen paket adı, mimari ve sürüm alanları kontrol edilir; bu kontroller imza/doğrulanmış upstream checksum yerine geçmez.
+`appimagetool` ve otomatik GitHub FFmpeg indirmeleri GitHub Releases API'sindeki SHA-256 özetiyle doğrulanır. Özel `LIBFFMPEG_URL` kullanırken `LIBFFMPEG_SHA256` belirtin. Digest bulunmayan AUR fallback'i, özel URL veya önceden yerleştirilmiş FFmpeg varsayılan olarak build'i durdurur; yalnızca bilinçli olarak `ALLOW_UNVERIFIED_LIBFFMPEG=1` verilirse mimari kontrolüyle kabul edilir. Chrome ve Opera `.deb` paketleri için resmî APT `InRelease` imzası sabitlenmiş anahtar parmak izleriyle doğrulanır; imzalı `Packages.gz` index özeti kontrol edilir ve paketin SHA-256'sı index'teki değerle karşılaştırılır. Opera anahtarı `6C86BE214648376680CA957B11EE8C00B693A745`, Google anahtarı `EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796` olarak sabitlenmiştir; anahtar değişimi build'i fail-closed durdurur ve bilinçli fingerprint güncellemesi gerektirir. InRelease tarihi en fazla yedi günlük kabul edilir; varsa `Valid-Until` süresi de uygulanır. `.deb` dosyasının kendisi ayrı bir OpenPGP imzası taşımadığından manifest `signature_verified:false`, `repository_signature_verified:true` olarak ayrım yapar. `versions.json` ayrıca Release URL'sini ve doğrulanan anahtar parmak izini kaydeder. Widevine ayrıca bağımsız bir upstream checksum ile doğrulanmaz; fakat yeni indirilen Chrome paketi imzalı repository metadata'sına göre doğrulanır.
 
 ## Önbellek
 
