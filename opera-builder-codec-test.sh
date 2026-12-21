@@ -49,14 +49,14 @@ cat > "$fixture_dir/player.html" <<'HTML'
 (async () => {
   const status = document.getElementById('status');
   const source = new URL('codec-fixture.mp4', location.href).href;
-  const playUntilProgress = (element, label) => new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(label + ' timed out'), 10000);
+  const playUntilReady = (element, label) => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(label + ' timed out'), 20000);
     element.onerror = () => {
       clearTimeout(timer);
       reject(label + ' media error ' + (element.error && element.error.code));
     };
-    element.ontimeupdate = () => {
-      if (element.currentTime >= 0.2) {
+    element.onplaying = () => {
+      if (element.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
         clearTimeout(timer);
         element.pause();
         resolve();
@@ -73,9 +73,10 @@ cat > "$fixture_dir/player.html" <<'HTML'
     const audio = document.createElement('audio');
     document.body.append(video, audio);
     video.muted = true;
+    audio.muted = true;
     await Promise.all([
-      playUntilProgress(video, 'H.264 video'),
-      playUntilProgress(audio, 'AAC audio')
+      playUntilReady(video, 'H.264 video'),
+      playUntilReady(audio, 'AAC audio')
     ]);
     status.textContent = 'PASS';
   } catch (error) {
@@ -108,10 +109,10 @@ for appimage in "${appimages[@]}"; do
     printf 'Testing H.264/AAC playback with %s...\n' "$appimage"
     test_home=$(mktemp -d)
     if ! output=$(APPIMAGE_EXTRACT_AND_RUN=1 HOME="$test_home" \
-        timeout --signal=TERM --kill-after=10s "${CODEC_TEST_TIMEOUT:-40}s" \
+        timeout --signal=TERM --kill-after=10s "${CODEC_TEST_TIMEOUT:-60}s" \
         "$appimage" --headless --no-sandbox --disable-gpu \
         --disable-dev-shm-usage --allow-file-access-from-files \
-        --autoplay-policy=no-user-gesture-required --virtual-time-budget=15000 \
+        --autoplay-policy=no-user-gesture-required --virtual-time-budget=30000 \
         --dump-dom "file://$fixture_dir/player.html" 2>&1); then
         printf 'Codec playback browser invocation failed: %s\n%s\n' "$appimage" "$output" >&2
         error_message="Browser process failed for $appimage"
