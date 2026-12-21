@@ -106,7 +106,8 @@ jobs:
     if: >
       needs.check-version.outputs.should_build == 'true' ||
       github.event_name == 'workflow_dispatch'
-    runs-on: ${{ env.ARCH == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    # `env` is not available in runs-on expressions; route from the dispatch input.
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
 
     steps:
       - name: Checkout
