@@ -106,6 +106,11 @@ if _verify_elf "$bad_tmp" 2>/dev/null; then
 else
     _assert "ELF olmayan reddedildi" "ret" "ret"
 fi
+if _elf_arch_matches "$bad_tmp" "$APPIMAGE_ARCH" 2>/dev/null; then
+    _assert "mimari predicate ELF olmayan girdiyi reddediyor" "kabul" "ret"
+else
+    _assert "mimari predicate ELF olmayan girdiyi reddediyor" "ret" "ret"
+fi
 rm -f "$bad_tmp"
 
 _log "=== _verify_elf_arch ==="
@@ -114,6 +119,20 @@ if _verify_elf_arch /bin/bash 2>/dev/null; then
 else
     _assert "doğru ELF mimarisi kabul edildi" "fail" "ok"
 fi
+if _elf_arch_matches /bin/bash "$APPIMAGE_ARCH"; then
+    _assert "ELF mimarisi predicate doğru mimariyi tanır" "ok" "ok"
+else
+    _assert "ELF mimarisi predicate doğru mimariyi tanır" "fail" "ok"
+fi
+
+invalid_elf=$(mktemp)
+printf '\x7fELF' > "$invalid_elf"
+if _elf_arch_matches "$invalid_elf" "$APPIMAGE_ARCH" 2>/dev/null; then
+    _assert "bozuk ELF başlığı mimari olarak eşleşmiyor" "kabul" "ret"
+else
+    _assert "bozuk ELF başlığı mimari olarak eşleşmiyor" "ret" "ret"
+fi
+rm -f "$invalid_elf"
 
 actual_arch="$APPIMAGE_ARCH"
 if [ "$APPIMAGE_ARCH" = x86_64 ]; then APPIMAGE_ARCH=aarch64; else APPIMAGE_ARCH=x86_64; fi
@@ -121,6 +140,11 @@ if _verify_elf_arch /bin/bash 2>/dev/null; then
     _assert "yanlış ELF mimarisi reddedildi" "kabul" "ret"
 else
     _assert "yanlış ELF mimarisi reddedildi" "ret" "ret"
+fi
+if _elf_arch_matches /bin/bash "$APPIMAGE_ARCH"; then
+    _assert "ELF mimarisi predicate yanlış mimariyi reddediyor" "kabul" "ret"
+else
+    _assert "ELF mimarisi predicate yanlış mimariyi reddediyor" "ret" "ret"
 fi
 APPIMAGE_ARCH="$actual_arch"
 

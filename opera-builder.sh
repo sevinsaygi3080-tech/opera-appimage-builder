@@ -380,8 +380,22 @@ ALLOW_UNVERIFIED_LIBFFMPEG="${ALLOW_UNVERIFIED_LIBFFMPEG:-0}"
 
 if [ ! -s ./libffmpeg.so ]; then
     cached_ffmpeg="$CACHE_DIR/libffmpeg.so"
+    if [ "$APPIMAGE_ARCH" = aarch64 ] && [ -z "$LIBFFMPEG_URL" ]; then
+        if [ -s "$cached_ffmpeg" ] && [ -n "$LIBFFMPEG_SHA256" ] \
+            && _sha256_matches "$cached_ffmpeg" "$LIBFFMPEG_SHA256" \
+            && _elf_arch_matches "$cached_ffmpeg" aarch64; then
+            _log "Using configured digest and architecture-matched AArch64 FFmpeg cache."
+            _ffmpeg_cache_only=1
+        else
+            if [ -s "$cached_ffmpeg" ] && ! _elf_arch_matches "$cached_ffmpeg" aarch64; then
+                _warn "Discarding cached x86_64 or invalid FFmpeg from the AArch64 cache."
+                rm -f -- "$cached_ffmpeg"
+            fi
+            _die "No trusted AArch64 FFmpeg source configured. Set LIBFFMPEG_URL and LIBFFMPEG_SHA256; the automatic upstream asset is Linux x64 only."
+        fi
+    fi
 
-    if [ -z "$LIBFFMPEG_URL" ]; then
+    if [ -z "${_ffmpeg_cache_only:-}" ] && [ -z "$LIBFFMPEG_URL" ]; then
         if ffmpeg_metadata=$(_github_release_asset ModLabsCC/chromium-ffmpeg-prebuilt libffmpeg.so); then
             release_ffmpeg_sha256=""
             IFS=$'\t' read -r LIBFFMPEG_URL release_ffmpeg_sha256 <<< "$ffmpeg_metadata"
@@ -419,15 +433,20 @@ if [ ! -s ./libffmpeg.so ]; then
 
     if [ -s "$cached_ffmpeg" ]; then
         if [ -n "$LIBFFMPEG_SHA256" ]; then
-            if _sha256_matches "$cached_ffmpeg" "$LIBFFMPEG_SHA256"; then
-                _log "Using digest-verified FFmpeg cache: $cached_ffmpeg"
+            if _sha256_matches "$cached_ffmpeg" "$LIBFFMPEG_SHA256" \
+                && _elf_arch_matches "$cached_ffmpeg" "$APPIMAGE_ARCH"; then
+                _log "Using digest- and architecture-verified FFmpeg cache: $cached_ffmpeg"
                 cp "$cached_ffmpeg" ./libffmpeg.so || _die "Could not copy cached FFmpeg"
             else
-                _warn "Cached FFmpeg is stale or has a different digest; downloading current asset."
+                _warn "Cached FFmpeg digest or architecture is invalid; discarding it and downloading current asset."
+                rm -f -- "$cached_ffmpeg"
             fi
-        else
-            _log "Using explicitly permitted unverified FFmpeg cache."
+        elif _elf_arch_matches "$cached_ffmpeg" "$APPIMAGE_ARCH"; then
+            _log "Using explicitly permitted unverified FFmpeg cache with matching architecture."
             cp "$cached_ffmpeg" ./libffmpeg.so || _die "Could not copy cached FFmpeg"
+        else
+            _warn "Unverified FFmpeg cache has the wrong architecture; discarding it."
+            rm -f -- "$cached_ffmpeg"
         fi
     fi
 
@@ -437,6 +456,7 @@ if [ ! -s ./libffmpeg.so ]; then
         if [ -n "$LIBFFMPEG_SHA256" ]; then
             _verify_sha256 "$WORK_DIR/libffmpeg.download" "$LIBFFMPEG_SHA256"
         fi
+        _verify_elf_arch "$WORK_DIR/libffmpeg.download"
         mv "$WORK_DIR/libffmpeg.download" ./libffmpeg.so \
             || _die "Could not install downloaded FFmpeg library"
         _atomic_cache_copy ./libffmpeg.so "$cached_ffmpeg" \

@@ -9,6 +9,23 @@ _verify_elf() {
     [ "$magic" = "7f454c46" ] || _die "File does not look like a valid ELF binary: $file"
 }
 
+_elf_arch_matches() {
+    local file="$1"
+    local expected_arch="${2:-$APPIMAGE_ARCH}"
+    local machine
+
+    [ -s "$file" ] || return 1
+    local magic
+    magic=$(dd if="$file" bs=4 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n') || return 1
+    [ "$magic" = "7f454c46" ] || return 1
+    machine=$(LC_ALL=C readelf -h "$file" 2>/dev/null \
+        | sed -n 's/^[[:space:]]*Machine:[[:space:]]*//p' | head -n 1) || return 1
+    case "$expected_arch:$machine" in
+        x86_64:*X86-64*|aarch64:*AArch64*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 _verify_elf_arch() {
     local file="$1"
     local machine

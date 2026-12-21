@@ -19,6 +19,14 @@ on:
         required: true
         default: false
         type: boolean
+      ffmpeg_url:
+        description: "Özel FFmpeg indirme URL'si (özellikle AArch64 için)"
+        required: false
+        type: string
+      ffmpeg_sha256:
+        description: "Özel FFmpeg dosyasının beklenen SHA-256 özeti"
+        required: false
+        type: string
 
   # Her gün 06:00 UTC'de her iki mimari için yeni sürüm kontrolü yap
   schedule:
@@ -193,6 +201,8 @@ jobs:
           ARCH: ${{ matrix.arch }}
           GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
           WORK_DIR: ${{ runner.temp }}/opera-builder-work
+          LIBFFMPEG_URL: ${{ (inputs.arch == matrix.arch && inputs.ffmpeg_url) || (matrix.arch == 'aarch64' && vars.LIBFFMPEG_AARCH64_URL) || '' }}
+          LIBFFMPEG_SHA256: ${{ (inputs.arch == matrix.arch && inputs.ffmpeg_sha256) || (matrix.arch == 'aarch64' && vars.LIBFFMPEG_AARCH64_SHA256) || '' }}
 
       - name: Testleri çalıştır
         run: bash opera-builder-test.sh
