@@ -99,6 +99,24 @@ else
 fi
 rm -f "$digest_tmp"
 
+_log "=== unverified FFmpeg opt-in policy ==="
+policy_digest=$(printf 'trusted digest test\n' | sha256sum | awk '{print $1}')
+if _require_sha256_or_opt_in "$policy_digest" 0 "test artifact"; then
+    _assert "geçerli digest varsayılan olarak kabul edildi" "ok" "ok"
+else
+    _assert "geçerli digest varsayılan olarak kabul edildi" "fail" "ok"
+fi
+if _require_sha256_or_opt_in "" 1 "test artifact"; then
+    _assert "açık opt-in hash'siz kullanıma izin verdi" "ok" "ok"
+else
+    _assert "açık opt-in hash'siz kullanıma izin verdi" "fail" "ok"
+fi
+if _require_sha256_or_opt_in "" 0 "test artifact" >/dev/null 2>&1; then
+    _assert "hash'siz varsayılan kullanım reddedildi" "kabul" "ret"
+else
+    _assert "hash'siz varsayılan kullanım reddedildi" "ret" "ret"
+fi
+
 _log "=== Debian package metadata ==="
 deb_test_root=$(mktemp -d)
 mkdir -p "$deb_test_root/DEBIAN"

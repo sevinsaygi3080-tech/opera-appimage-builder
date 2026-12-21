@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # opera-builder.sh - Opera AppImage Builder
-# Versiyon: 2.6
+# Versiyon: 2.7
 # Son düzenleme: 2026-12-21
 
 set -Eeuo pipefail
@@ -212,10 +212,12 @@ fi
 
 _verify_elf_arch ./libwidevinecdm.so
 
+LIBFFMPEG_URL="${LIBFFMPEG_URL:-}"
+LIBFFMPEG_SHA256="${LIBFFMPEG_SHA256:-}"
+ALLOW_UNVERIFIED_LIBFFMPEG="${ALLOW_UNVERIFIED_LIBFFMPEG:-0}"
+
 if [ ! -s ./libffmpeg.so ]; then
     cached_ffmpeg="$CACHE_DIR/libffmpeg.so"
-    LIBFFMPEG_URL="${LIBFFMPEG_URL:-}"
-    LIBFFMPEG_SHA256="${LIBFFMPEG_SHA256:-}"
 
     if [ -z "$LIBFFMPEG_URL" ]; then
         if ffmpeg_metadata=$(_github_release_asset ModLabsCC/chromium-ffmpeg-prebuilt libffmpeg.so); then
@@ -250,6 +252,8 @@ if [ ! -s ./libffmpeg.so ]; then
         fi
     fi
 
+    _require_sha256_or_opt_in "$LIBFFMPEG_SHA256" "$ALLOW_UNVERIFIED_LIBFFMPEG" "libffmpeg.so"
+
     if [ -s "$cached_ffmpeg" ]; then
         if [ -n "$LIBFFMPEG_SHA256" ]; then
             if _sha256_matches "$cached_ffmpeg" "$LIBFFMPEG_SHA256"; then
@@ -259,7 +263,7 @@ if [ ! -s ./libffmpeg.so ]; then
                 _warn "Cached FFmpeg is stale or has a different digest; downloading current asset."
             fi
         else
-            _warn "Using FFmpeg cache without an upstream SHA-256 digest."
+            _log "Using explicitly permitted unverified FFmpeg cache."
             cp "$cached_ffmpeg" ./libffmpeg.so || _die "Could not copy cached FFmpeg"
         fi
     fi
@@ -269,8 +273,6 @@ if [ ! -s ./libffmpeg.so ]; then
         _download_file "$LIBFFMPEG_URL" "$WORK_DIR/libffmpeg.download"
         if [ -n "$LIBFFMPEG_SHA256" ]; then
             _verify_sha256 "$WORK_DIR/libffmpeg.download" "$LIBFFMPEG_SHA256"
-        else
-            _warn "FFmpeg download has no expected SHA-256 digest; validating ELF architecture only."
         fi
         mv "$WORK_DIR/libffmpeg.download" ./libffmpeg.so \
             || _die "Could not install downloaded FFmpeg library"
@@ -279,10 +281,11 @@ if [ ! -s ./libffmpeg.so ]; then
     fi
 fi
 
-if [ -n "${LIBFFMPEG_SHA256:-}" ] && [ -s ./libffmpeg.so ]; then
+_require_sha256_or_opt_in "$LIBFFMPEG_SHA256" "$ALLOW_UNVERIFIED_LIBFFMPEG" "libffmpeg.so"
+if [ -n "$LIBFFMPEG_SHA256" ] && [ -s ./libffmpeg.so ]; then
     _verify_sha256 ./libffmpeg.so "$LIBFFMPEG_SHA256"
-elif [ -s ./libffmpeg.so ]; then
-    _warn "libffmpeg.so has no expected SHA-256 digest; only ELF architecture will be checked."
+else
+    _warn "Proceeding with unverified libffmpeg.so by explicit opt-in; ELF architecture is still checked."
 fi
 _verify_elf_arch ./libffmpeg.so
 

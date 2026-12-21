@@ -40,6 +40,28 @@ _verify_sha256() {
         || _die "SHA-256 verification failed for $file"
 }
 
+_require_sha256_or_opt_in() {
+    local expected="${1:-}"
+    local allow_unverified="${2:-0}"
+    local subject="${3:-artifact}"
+
+    if [ -n "$expected" ]; then
+        local normalized="${expected#sha256:}"
+        normalized="${normalized,,}"
+        [[ "$normalized" =~ ^[[:xdigit:]]{64}$ ]] \
+            || { _die "Invalid expected SHA-256 digest for $subject"; return 1; }
+        return 0
+    fi
+
+    case "${allow_unverified,,}" in
+        1|true|yes) return 0 ;;
+        *)
+            _die "$subject has no trusted SHA-256 digest; provide LIBFFMPEG_SHA256 or explicitly set ALLOW_UNVERIFIED_LIBFFMPEG=1"
+            return 1
+            ;;
+    esac
+}
+
 _safe_move() {
     # Cross-filesystem mv is not guaranteed to be atomic: copy, finalize, then remove.
     local src="$1"
