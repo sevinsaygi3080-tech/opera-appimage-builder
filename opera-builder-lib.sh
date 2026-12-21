@@ -80,12 +80,26 @@ _safe_move() {
     local src="$1"
     local dst_dir="$2"
     local dst="${dst_dir}/$(basename "$src")"
-    local tmp="${dst}.part"
+    local tmp
 
-    cp -a "$src" "$tmp" || _die "Could not copy $(basename "$src") to $dst_dir"
-    [ -s "$tmp" ] || _die "Copied file is empty: $tmp"
-    mv "$tmp" "$dst" || _die "Could not finalize move to $dst"
-    rm -f "$src"
+    tmp=$(mktemp "${dst}.part.XXXXXX") \
+        || { _die "Could not create a temporary destination for $dst"; return 1; }
+    if ! cp -a "$src" "$tmp"; then
+        rm -f -- "$tmp"
+        _die "Could not copy $(basename "$src") to $dst_dir"
+        return 1
+    fi
+    if [ ! -s "$tmp" ]; then
+        rm -f -- "$tmp"
+        _die "Copied file is empty: $tmp"
+        return 1
+    fi
+    if ! mv -f -- "$tmp" "$dst"; then
+        rm -f -- "$tmp"
+        _die "Could not finalize move to $dst"
+        return 1
+    fi
+    rm -f -- "$src"
 }
 
 _ver_sort() {

@@ -47,6 +47,26 @@ t_name=$(basename "$t_src")
 _safe_move "$t_src" "$t_dst"
 _assert "hedef oluştu"      "$([ -f "$t_dst/$t_name" ] && echo yes || echo no)" "yes"
 _assert "kaynak silindi"    "$([ -f "$t_src"           ] && echo yes || echo no)" "no"
+
+concurrent_root=$(mktemp -d)
+mkdir -p "$concurrent_root/one" "$concurrent_root/two"
+printf 'first writer\n' > "$concurrent_root/one/shared.bin"
+printf 'second writer\n' > "$concurrent_root/two/shared.bin"
+_safe_move "$concurrent_root/one/shared.bin" "$t_dst" & move_pid1=$!
+_safe_move "$concurrent_root/two/shared.bin" "$t_dst" & move_pid2=$!
+wait "$move_pid1" && move_status1=0 || move_status1=$?
+wait "$move_pid2" && move_status2=0 || move_status2=$?
+_assert "eşzamanlı taşıma çağrıları başarılı" "$((move_status1 + move_status2))" "0"
+final_content=$(cat "$t_dst/shared.bin")
+case "$final_content" in
+    "first writer"|"second writer") _assert "hedef dosya bütün kaldı" "ok" "ok" ;;
+    *) _assert "hedef dosya bütün kaldı" "bad" "ok" ;;
+esac
+part_count=$(find "$t_dst" -maxdepth 1 -name 'shared.bin.part.*' -print | wc -l | tr -d ' ')
+_assert "geçici parça dosyası kalmadı" "$part_count" "0"
+source_count=$(find "$concurrent_root" -type f -name shared.bin | wc -l | tr -d ' ')
+_assert "eşzamanlı taşınan kaynaklar kaldırıldı" "$source_count" "0"
+rm -rf "$concurrent_root"
 rm -rf "$t_dst"
 
 _log "=== _verify_elf ==="

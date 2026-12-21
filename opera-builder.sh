@@ -80,7 +80,7 @@ require_cmd() {
     command -v "$1" >/dev/null 2>&1 || _die "Required command not found: $1"
 }
 
-for cmd in curl grep sed sort tail head find dpkg-deb basename readlink dd od awk readelf jq sha256sum stat; do
+for cmd in curl grep sed sort tail head find dpkg-deb basename readlink dd od awk readelf jq sha256sum stat mktemp; do
     require_cmd "$cmd"
 done
 
