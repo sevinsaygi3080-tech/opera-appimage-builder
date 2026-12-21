@@ -34,7 +34,7 @@ runs:
       run: |
         sudo apt-get update -qq
         sudo apt-get install -y --no-install-recommends \
-          curl dpkg binutils coreutils findutils jq gnupg gpgv gzip python3 ffmpeg libx264-164
+          curl dpkg binutils coreutils findutils jq gnupg gpgv gzip python3 ffmpeg libx264-164 gsettings-desktop-schemas
 
     - name: Verify signed APT metadata cryptography
       shell: bash
