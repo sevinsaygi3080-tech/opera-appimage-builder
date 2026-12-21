@@ -5,8 +5,8 @@ set -euo pipefail
 
 SCRIPT_DIR=$(CDPATH= cd "$(dirname "$0")" && pwd)
 case "$(uname -m)" in
-    x86_64) APPIMAGE_ARCH=x86_64 ;;
-    aarch64|arm64) APPIMAGE_ARCH=aarch64 ;;
+    x86_64) APPIMAGE_ARCH=x86_64; DEB_ARCH=amd64 ;;
+    aarch64|arm64) APPIMAGE_ARCH=aarch64; DEB_ARCH=arm64 ;;
     *) printf 'Unsupported test architecture: %s\n' "$(uname -m)" >&2; exit 1 ;;
 esac
 
@@ -98,6 +98,32 @@ else
     _assert "yanlış SHA-256 özeti reddedildi" "ret" "ret"
 fi
 rm -f "$digest_tmp"
+
+_log "=== Debian package metadata ==="
+deb_test_root=$(mktemp -d)
+mkdir -p "$deb_test_root/DEBIAN"
+cat > "$deb_test_root/DEBIAN/control" <<EOF
+Package: opera-stable
+Version: 9.8.7.6
+Architecture: $DEB_ARCH
+Maintainer: Test <test@example.invalid>
+Description: Test package for metadata validation
+EOF
+deb_test_file="$deb_test_root/test.deb"
+dpkg-deb --build "$deb_test_root" "$deb_test_file" >/dev/null
+validated_version=$(_validate_deb_package "$deb_test_file" opera-stable "$DEB_ARCH" 9.8.7.6)
+_assert "paket adı/mimari/sürüm doğrulandı" "$validated_version" "9.8.7.6"
+if _validate_deb_package "$deb_test_file" google-chrome-stable "$DEB_ARCH" >/dev/null 2>&1; then
+    _assert "beklenmeyen paket adı reddedildi" "kabul" "ret"
+else
+    _assert "beklenmeyen paket adı reddedildi" "ret" "ret"
+fi
+if _validate_deb_package "$deb_test_file" opera-stable "$DEB_ARCH" 9.8.7.5 >/dev/null 2>&1; then
+    _assert "dosya adıyla uyuşmayan sürüm reddedildi" "kabul" "ret"
+else
+    _assert "dosya adıyla uyuşmayan sürüm reddedildi" "ret" "ret"
+fi
+rm -rf "$deb_test_root"
 
 _log "=== manifest generation ==="
 manifest_root=$(mktemp -d)

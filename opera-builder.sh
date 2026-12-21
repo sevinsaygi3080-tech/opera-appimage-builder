@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # opera-builder.sh - Opera AppImage Builder
-# Versiyon: 2.5
+# Versiyon: 2.6
 # Son düzenleme: 2026-12-21
 
 set -Eeuo pipefail
@@ -178,7 +178,10 @@ if [ ! -s ./libwidevinecdm.so ]; then
         mkdir -p "$extract_dir" || _die "Could not create chrome extract directory"
 
         _download_file "$CHROME_DEB_URL" "$chrome_deb"
-        dpkg-deb -f "$chrome_deb" Package 2>/dev/null || _die "Downloaded Chrome package is invalid"
+        chrome_version=$(_validate_deb_package "$chrome_deb" google-chrome-stable "$DEB_ARCH") \
+            || _die "Chrome package metadata validation failed"
+        chrome_deb_sha256=$(sha256sum -- "$chrome_deb" | awk '{print $1}')
+        _log "Validated Chrome $chrome_version package metadata (SHA-256: $chrome_deb_sha256)"
 
         dpkg-deb -x "$chrome_deb" "$extract_dir" || _die "Could not extract Chrome package"
 
@@ -311,12 +314,14 @@ _build_channel() {
     local pkg_path="$WORK_DIR/${channel}.deb"
     _download_file "${base_url}/${package_name}" "$pkg_path"
 
+    local expected_version="${package_name#opera-${channel}_}"
+    expected_version="${expected_version%_${DEB_ARCH}.deb}"
     local version
-    version=$(dpkg-deb -f "$pkg_path" Version 2>/dev/null) || _die "Downloaded package is invalid for $channel"
-    local architecture
-    architecture=$(dpkg-deb -f "$pkg_path" Architecture 2>/dev/null) || _die "Could not read package architecture for $channel"
-    [ "$architecture" = "$DEB_ARCH" ] || _die "Unexpected package architecture for Opera $channel: $architecture"
-    [ -n "$version" ] || _die "Version is empty for Opera $channel"
+    version=$(_validate_deb_package "$pkg_path" "opera-${channel}" "$DEB_ARCH" "$expected_version") \
+        || _die "Opera $channel package metadata validation failed"
+    local package_sha256
+    package_sha256=$(sha256sum -- "$pkg_path" | awk '{print $1}')
+    _log "Validated Opera $channel $version package metadata (SHA-256: $package_sha256)"
 
     local extract_dir="$WORK_DIR/${channel}-extract-${BUILD_ID}"
     local appdir="$WORK_DIR/${channel}.AppDir"

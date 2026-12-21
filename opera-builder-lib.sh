@@ -69,6 +69,35 @@ _ver_sort() {
     fi
 }
 
+_validate_deb_package() {
+    local file="$1"
+    local expected_package="$2"
+    local expected_arch="$3"
+    local expected_version="${4:-}"
+    local package architecture version
+
+    [ -s "$file" ] || { _die "Debian package is missing or empty: $file"; return 1; }
+    package=$(dpkg-deb -f "$file" Package 2>/dev/null) \
+        || { _die "Could not read package name from $file"; return 1; }
+    architecture=$(dpkg-deb -f "$file" Architecture 2>/dev/null) \
+        || { _die "Could not read package architecture from $file"; return 1; }
+    version=$(dpkg-deb -f "$file" Version 2>/dev/null) \
+        || { _die "Could not read package version from $file"; return 1; }
+
+    [ "$package" = "$expected_package" ] \
+        || { _die "Unexpected package name '$package' in $file (expected $expected_package)"; return 1; }
+    [ "$architecture" = "$expected_arch" ] \
+        || { _die "Unexpected package architecture '$architecture' in $file (expected $expected_arch)"; return 1; }
+    [ -n "$version" ] \
+        || { _die "Package version is empty in $file"; return 1; }
+    if [ -n "$expected_version" ] && [ "$version" != "$expected_version" ]; then
+        _die "Package version '$version' does not match filename version '$expected_version'"
+        return 1
+    fi
+
+    printf '%s\n' "$version"
+}
+
 _write_build_manifests() {
     local script_root="$1"
     local work_dir="$2"

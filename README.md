@@ -40,7 +40,7 @@ OPERA_CACHE_DIR=/var/cache/opera-builder bash opera-builder.sh
 
 ```bash
 bash opera-builder-test.sh
-# → 13 geçti, 0 başarısız
+# → 16 geçti, 0 başarısız
 ```
 
 `opera-builder-test.sh` indirme yapmayan birim testleridir ve üretim koduyla aynı yardımcı fonksiyonları `opera-builder-lib.sh` dosyasından yükler. CI ayrıca oluşturulan her AppImage'ı hedef mimari açısından doğrular ve FUSE gerektirmeyen extract-and-run modunda headless `--version` başlatma testi yapar (`opera-builder-smoke-test.sh`).
@@ -71,7 +71,7 @@ GitHub → Actions → Build Opera AppImages → Run workflow
 | `GITHUB_REPOSITORY_OWNER` | `ivan-hc` | zsync güncelleme URL'si için sahip adı |
 | `APPIMAGE_RELEASE_TAG` | Mimariye göre: `continuous` / `continuous-aarch64` | zsync güncelleme metadata'sının release tag'i; gerektiğinde elle geçersiz kılınabilir |
 
-`appimagetool` ve otomatik GitHub FFmpeg indirmeleri GitHub Releases API'sindeki SHA-256 özetiyle doğrulanır. Özel `LIBFFMPEG_URL` kullanırken `LIBFFMPEG_SHA256` da belirtin. AUR fallback'i upstream digest sağlamadığından yalnızca mimari doğrulaması yapar ve uyarı verir.
+`appimagetool` ve otomatik GitHub FFmpeg indirmeleri GitHub Releases API'sindeki SHA-256 özetiyle doğrulanır. Özel `LIBFFMPEG_URL` kullanırken `LIBFFMPEG_SHA256` da belirtin. AUR fallback'i upstream digest sağlamadığından yalnızca mimari doğrulaması yapar ve uyarı verir. Chrome ve Opera `.deb` paketlerinde beklenen paket adı, mimari ve sürüm alanları kontrol edilir; bu kontroller imza/doğrulanmış upstream checksum yerine geçmez.
 
 ## Önbellek
 
