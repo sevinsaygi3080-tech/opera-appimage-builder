@@ -7,7 +7,7 @@ inputs:
     description: Target architecture (x86_64 or aarch64)
     required: true
   cache-key:
-    description: Architecture and Opera-version-specific cache key
+    description: Architecture, Opera version and signed Chrome package identity cache key
     required: true
   ffmpeg-url:
     description: Optional trusted FFmpeg library URL override

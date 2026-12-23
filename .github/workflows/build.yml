@@ -47,12 +47,12 @@ jobs:
       x86_stable: ${{ steps.ver.outputs.x86_stable }}
       x86_beta: ${{ steps.ver.outputs.x86_beta }}
       x86_developer: ${{ steps.ver.outputs.x86_developer }}
-      x86_chrome: ${{ steps.ver.outputs.x86_chrome }}
+      x86_chrome_identity: ${{ steps.ver.outputs.x86_chrome_identity }}
       x86_should_build: ${{ steps.ver.outputs.x86_should_build }}
       arm_stable: ${{ steps.ver.outputs.arm_stable }}
       arm_beta: ${{ steps.ver.outputs.arm_beta }}
       arm_developer: ${{ steps.ver.outputs.arm_developer }}
-      arm_chrome: ${{ steps.ver.outputs.arm_chrome }}
+      arm_chrome_identity: ${{ steps.ver.outputs.arm_chrome_identity }}
       arm_should_build: ${{ steps.ver.outputs.arm_should_build }}
       should_build: ${{ steps.ver.outputs.should_build }}
       build_arches: ${{ steps.ver.outputs.build_arches }}
@@ -97,17 +97,18 @@ jobs:
               | sort -V | tail -1 || true
           }
 
-          fetch_latest_chrome() {
+          fetch_latest_chrome_identity() {
             local deb_arch="$1"
             local metadata_dir="$RUNNER_TEMP/google-apt-metadata-${deb_arch}"
-            local metadata version
+            local metadata version package_sha key_fingerprint identity
             metadata=$(_verified_apt_package "$CHROME_DEB_REPO_URL" stable main \
               google-chrome-stable "$deb_arch" "$metadata_dir" \
               "$GOOGLE_APT_KEYRING" "$GOOGLE_KEY_FINGERPRINT") \
               || { echo "::error title=Chrome APT verification failed::Could not resolve signed Chrome package metadata for $deb_arch." >&2; return 1; }
-            IFS=$'\t' read -r version _ <<< "$metadata"
-            [ -n "$version" ] || { echo "::error title=Chrome package version missing::Signed APT metadata had no Chrome version for $deb_arch." >&2; return 1; }
-            printf '%s\n' "$version"
+            IFS=$'\t' read -r version _ package_sha _ key_fingerprint <<< "$metadata"
+            identity=$(chrome_package_identity "$version" "$package_sha" "$key_fingerprint") \
+              || { echo "::error title=Chrome package identity missing::Signed APT metadata had an incomplete Chrome identity for $deb_arch." >&2; return 1; }
+            printf '%s\n' "$identity"
           }
           release_asset_sha() {
             local repository="$1"
@@ -130,8 +131,9 @@ jobs:
             local beta="$3"
             local developer="$4"
             local ffmpeg_sha="$5"
-            local chrome_version="$6"
-            local existing body prev_stable prev_beta prev_developer previous_ffmpeg_sha="" previous_chrome_version=""
+            local chrome_identity="$6"
+            local existing body prev_stable prev_beta prev_developer previous_ffmpeg_sha="" previous_chrome_identity=""
+            local previous_chrome_fields previous_chrome_version previous_chrome_sha previous_chrome_key
             local versions_dir
 
             # Do not schedule an empty architecture build, but allow the channels
@@ -151,8 +153,17 @@ jobs:
             if gh release download "$tag" --pattern versions.json --dir "$versions_dir" >/dev/null 2>&1; then
               previous_ffmpeg_sha=$(jq -er '.build_inputs.ffmpeg.source_sha256 // empty' \
                 "$versions_dir/versions.json" 2>/dev/null || true)
-              previous_chrome_version=$(jq -er '.build_inputs.chrome_deb.version // empty' \
-                "$versions_dir/versions.json" 2>/dev/null || true)
+              previous_chrome_fields=$(jq -er '
+                .build_inputs.chrome_deb as $chrome
+                | [$chrome.version // "", $chrome.sha256 // "", $chrome.key_fingerprint // ""]
+                | if all(.[]; type == "string" and length > 0) then @tsv else empty end
+              ' "$versions_dir/versions.json" 2>/dev/null || true)
+              if [ -n "$previous_chrome_fields" ]; then
+                IFS=$'\t' read -r previous_chrome_version previous_chrome_sha previous_chrome_key \
+                  <<< "$previous_chrome_fields"
+                previous_chrome_identity=$(chrome_package_identity "$previous_chrome_version" \
+                  "$previous_chrome_sha" "$previous_chrome_key" 2>/dev/null || true)
+              fi
             fi
             rm -rf -- "$versions_dir"
 
@@ -164,8 +175,8 @@ jobs:
               prev_stable=$(printf '%s\n' "$body" | grep -Eo 'stable: [^ ]+' | head -1 | awk '{print $2}' || true)
             fi
 
-            architecture_inputs_changed "$stable" "$beta" "$developer" "$ffmpeg_sha" "$chrome_version" \
-              "$prev_stable" "$prev_beta" "$prev_developer" "$previous_ffmpeg_sha" "$previous_chrome_version"
+            architecture_inputs_changed "$stable" "$beta" "$developer" "$ffmpeg_sha" "$chrome_identity" \
+              "$prev_stable" "$prev_beta" "$prev_developer" "$previous_ffmpeg_sha" "$previous_chrome_identity"
           }
 
           GOOGLE_APT_KEYRING=$(_prepare_apt_key "$GOOGLE_KEY_URL" "$GOOGLE_KEY_FINGERPRINT" \
@@ -178,19 +189,19 @@ jobs:
             case "$DISPATCH_ARCH" in
               x86_64)
                 cache_stable=$(fetch_latest stable amd64) || { echo "::error::Could not resolve Opera stable for amd64."; exit 1; }
-                cache_chrome=$(fetch_latest_chrome amd64) || { echo "::error::Could not resolve Chrome stable for amd64."; exit 1; }
+                cache_chrome_identity=$(fetch_latest_chrome_identity amd64) || { echo "::error::Could not resolve Chrome identity for amd64."; exit 1; }
                 ;;
               aarch64)
                 cache_stable=$(fetch_latest stable arm64) || { echo "::error::Could not resolve Opera stable for arm64."; exit 1; }
-                cache_chrome=$(fetch_latest_chrome arm64) || { echo "::error::Could not resolve Chrome stable for arm64."; exit 1; }
+                cache_chrome_identity=$(fetch_latest_chrome_identity arm64) || { echo "::error::Could not resolve Chrome identity for arm64."; exit 1; }
                 ;;
               *)
                 echo "Unsupported dispatch architecture: $DISPATCH_ARCH" >&2
                 exit 1
                 ;;
             esac
-            cache_version_outputs_for_arch "$DISPATCH_ARCH" "$cache_stable" "$cache_chrome" >> "$GITHUB_OUTPUT"
-            echo "$DISPATCH_ARCH no-publish cache inputs: stable=$cache_stable chrome=$cache_chrome"
+            cache_version_outputs_for_arch "$DISPATCH_ARCH" "$cache_stable" "$cache_chrome_identity" >> "$GITHUB_OUTPUT"
+            echo "$DISPATCH_ARCH no-publish cache inputs: stable=$cache_stable chrome=$cache_chrome_identity"
             exit 0
           fi
 
@@ -200,8 +211,8 @@ jobs:
           ARM_STABLE=$(fetch_latest stable arm64)
           ARM_BETA=$(fetch_latest beta arm64)
           ARM_DEVELOPER=$(fetch_latest developer arm64)
-          X86_CHROME=$(fetch_latest_chrome amd64)
-          ARM_CHROME=$(fetch_latest_chrome arm64)
+          X86_CHROME_IDENTITY=$(fetch_latest_chrome_identity amd64)
+          ARM_CHROME_IDENTITY=$(fetch_latest_chrome_identity arm64)
 
           X86_FFMPEG_SHA=""
           ARM_FFMPEG_SHA=""
@@ -236,8 +247,8 @@ jobs:
             [[ "$X86_FFMPEG_SHA" =~ ^[[:xdigit:]]{64}$ ]] || { echo "Invalid x86_64 FFmpeg SHA-256." >&2; exit 1; }
           fi
 
-          X86_SHOULD_BUILD=$(should_build_arch continuous "$X86_STABLE" "$X86_BETA" "$X86_DEVELOPER" "$X86_FFMPEG_SHA" "$X86_CHROME")
-          ARM_SHOULD_BUILD=$(should_build_arch continuous-aarch64 "$ARM_STABLE" "$ARM_BETA" "$ARM_DEVELOPER" "$ARM_FFMPEG_SHA" "$ARM_CHROME")
+          X86_SHOULD_BUILD=$(should_build_arch continuous "$X86_STABLE" "$X86_BETA" "$X86_DEVELOPER" "$X86_FFMPEG_SHA" "$X86_CHROME_IDENTITY")
+          ARM_SHOULD_BUILD=$(should_build_arch continuous-aarch64 "$ARM_STABLE" "$ARM_BETA" "$ARM_DEVELOPER" "$ARM_FFMPEG_SHA" "$ARM_CHROME_IDENTITY")
           BUILD_ARCHES_JSON=$(build_arches_json "$X86_SHOULD_BUILD" "$ARM_SHOULD_BUILD")
           SHOULD_BUILD=false
           [ "$BUILD_ARCHES_JSON" != '[]' ] && SHOULD_BUILD=true
@@ -246,18 +257,18 @@ jobs:
             echo "x86_stable=$X86_STABLE"
             echo "x86_beta=$X86_BETA"
             echo "x86_developer=$X86_DEVELOPER"
-            echo "x86_chrome=$X86_CHROME"
+            echo "x86_chrome_identity=$X86_CHROME_IDENTITY"
             echo "x86_should_build=$X86_SHOULD_BUILD"
             echo "arm_stable=$ARM_STABLE"
             echo "arm_beta=$ARM_BETA"
             echo "arm_developer=$ARM_DEVELOPER"
-            echo "arm_chrome=$ARM_CHROME"
+            echo "arm_chrome_identity=$ARM_CHROME_IDENTITY"
             echo "arm_should_build=$ARM_SHOULD_BUILD"
             echo "should_build=$SHOULD_BUILD"
             echo "build_arches=$BUILD_ARCHES_JSON"
           } >> "$GITHUB_OUTPUT"
-          echo "x86_64: stable=$X86_STABLE beta=$X86_BETA developer=$X86_DEVELOPER chrome=$X86_CHROME ($X86_SHOULD_BUILD)"
-          echo "aarch64: stable=$ARM_STABLE beta=$ARM_BETA developer=$ARM_DEVELOPER chrome=$ARM_CHROME ($ARM_SHOULD_BUILD)"
+          echo "x86_64: stable=$X86_STABLE beta=$X86_BETA developer=$X86_DEVELOPER chrome_identity=$X86_CHROME_IDENTITY ($X86_SHOULD_BUILD)"
+          echo "aarch64: stable=$ARM_STABLE beta=$ARM_BETA developer=$ARM_DEVELOPER chrome_identity=$ARM_CHROME_IDENTITY ($ARM_SHOULD_BUILD)"
 
   # Manual no-publish builds run with read-only permissions and do not release.
   build:
@@ -278,7 +289,7 @@ jobs:
         uses: ./.github/actions/build-opera
         with:
           arch: ${{ matrix.arch }}
-          cache-key: opera-builder-cache-${{ matrix.arch }}-${{ matrix.arch == 'aarch64' && needs.check-version.outputs.arm_stable || needs.check-version.outputs.x86_stable }}-${{ matrix.arch == 'aarch64' && needs.check-version.outputs.arm_chrome || needs.check-version.outputs.x86_chrome }}
+          cache-key: opera-builder-cache-${{ matrix.arch }}-${{ matrix.arch == 'aarch64' && needs.check-version.outputs.arm_stable || needs.check-version.outputs.x86_stable }}-${{ matrix.arch == 'aarch64' && needs.check-version.outputs.arm_chrome_identity || needs.check-version.outputs.x86_chrome_identity }}
           ffmpeg-url: ${{ (inputs.arch == matrix.arch && inputs.ffmpeg_url) || (matrix.arch == 'aarch64' && vars.LIBFFMPEG_AARCH64_URL) || '' }}
           ffmpeg-sha256: ${{ (inputs.arch == matrix.arch && inputs.ffmpeg_sha256) || (matrix.arch == 'aarch64' && vars.LIBFFMPEG_AARCH64_SHA256) || '' }}
 
@@ -324,7 +335,7 @@ jobs:
         uses: ./.github/actions/build-opera
         with:
           arch: ${{ matrix.arch }}
-          cache-key: opera-builder-cache-${{ matrix.arch }}-${{ matrix.arch == 'aarch64' && needs.check-version.outputs.arm_stable || needs.check-version.outputs.x86_stable }}-${{ matrix.arch == 'aarch64' && needs.check-version.outputs.arm_chrome || needs.check-version.outputs.x86_chrome }}
+          cache-key: opera-builder-cache-${{ matrix.arch }}-${{ matrix.arch == 'aarch64' && needs.check-version.outputs.arm_stable || needs.check-version.outputs.x86_stable }}-${{ matrix.arch == 'aarch64' && needs.check-version.outputs.arm_chrome_identity || needs.check-version.outputs.x86_chrome_identity }}
           ffmpeg-url: ${{ (inputs.arch == matrix.arch && inputs.ffmpeg_url) || (matrix.arch == 'aarch64' && vars.LIBFFMPEG_AARCH64_URL) || '' }}
           ffmpeg-sha256: ${{ (inputs.arch == matrix.arch && inputs.ffmpeg_sha256) || (matrix.arch == 'aarch64' && vars.LIBFFMPEG_AARCH64_SHA256) || '' }}
 
