@@ -381,26 +381,36 @@ _widevine_cache_restore() {
     local max_age_seconds="$4"
     local chrome_version="$5"
     local chrome_sha256="$6"
-    local binary_sha256 provenance
+    local binary_sha256 provenance tmp
 
+    # Keep the build destination clear while the cache candidate is being
+    # checked. Publish only by a same-directory rename after every check passes.
+    rm -f -- "$destination" || return 1
     _cache_is_fresh "$cache_file" "$max_age_seconds" || return 1
-    if ! cp -- "$cache_file" "$destination"; then
-        rm -f -- "$destination"
+    tmp=$(mktemp "${destination}.tmp.XXXXXX") || return 1
+    if ! cp -- "$cache_file" "$tmp" \
+        || ! chmod --reference="$cache_file" -- "$tmp"; then
+        rm -f -- "$tmp"
         return 1
     fi
-    binary_sha256=$(sha256sum -- "$destination" | awk '{print $1}') || {
-        rm -f -- "$destination"
+    binary_sha256=$(sha256sum -- "$tmp" | awk '{print $1}') || {
+        rm -f -- "$tmp"
         return 1
     }
-    if ! _widevine_cache_is_reusable "$destination" "$metadata_file" "$max_age_seconds" \
+    if ! _widevine_cache_is_reusable "$tmp" "$metadata_file" "$max_age_seconds" \
         "$chrome_version" "$chrome_sha256"; then
-        rm -f -- "$destination"
+        rm -f -- "$tmp"
         return 1
     fi
     provenance=$(_widevine_cache_provenance "$metadata_file" "$binary_sha256") || {
-        rm -f -- "$destination"
+        rm -f -- "$tmp"
         return 1
     }
+    if ! mv -f -- "$tmp" "$destination"; then
+        rm -f -- "$tmp"
+        rm -f -- "$destination"
+        return 1
+    fi
     printf '%s\n' "$provenance"
 }
 
