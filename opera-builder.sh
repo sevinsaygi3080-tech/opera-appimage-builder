@@ -201,7 +201,7 @@ if [ -s ./libwidevinecdm.so ]; then
             cached_chrome_repo_verified <<< "$cache_provenance"
         if [ "$cached_chrome_repo_verified" = true ] \
             && _widevine_cache_matches_chrome_package "$cache_provenance_file" \
-                "$CHROME_DEB_VERSION" "$CHROME_DEB_SHA256"; then
+                "$CHROME_DEB_VERSION" "$CHROME_DEB_SHA256" "$CHROME_DEB_KEY_FINGERPRINT"; then
             CHROME_DEB_URL="$cached_chrome_url"
             CHROME_DEB_RELEASE_URL="$cached_chrome_release_url"
             CHROME_DEB_KEY_FINGERPRINT="$cached_chrome_key_fingerprint"
@@ -229,7 +229,7 @@ if [ -s ./libwidevinecdm.so ]; then
 elif [ -s "$cached_widevine" ]; then
     if cache_provenance=$(_widevine_cache_restore "$cached_widevine" ./libwidevinecdm.so \
         "$cache_provenance_file" "$WIDEVINE_CACHE_MAX_AGE_SECONDS" \
-        "$CHROME_DEB_VERSION" "$CHROME_DEB_SHA256"); then
+        "$CHROME_DEB_VERSION" "$CHROME_DEB_SHA256" "$CHROME_DEB_KEY_FINGERPRINT"); then
         IFS=$'\t' read -r WIDEVINE_VERSION cached_chrome_url cached_chrome_release_url \
             cached_chrome_key_fingerprint cached_chrome_version cached_chrome_sha256 \
             cached_chrome_repo_verified <<< "$cache_provenance"

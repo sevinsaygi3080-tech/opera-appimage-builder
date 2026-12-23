@@ -36,13 +36,13 @@ OPERA_CACHE_DIR=/var/cache/opera-builder bash opera-builder.sh
 | `SHA256SUMS` | Tüm AppImage'ların SHA-256 özeti |
 | `versions.json` | Kanal sürümleri ve hash’leri; build girdilerinin kaynakları ve SHA-256 özetleri |
 
-Manifestte `.deb` dosyasının bireysel imzası (`signature_verified:false`) ile APT repository imzası (`repository_signature_verified:true`) ayrıdır; `.deb` SHA-256 değerleri imzalı `Packages.gz` index'iyle doğrulanır. Widevine için bağımsız upstream checksum olmadığı `sha256_verified:false` olarak kalır; ancak build'de kullanılan cache provenance'ı hash'e bağlı ve repository imzası doğrulanmış Chrome girdisini gerektirir.
+Manifestte `.deb` dosyasının bireysel imzası (`signature_verified:false`) ile APT repository imzası (`repository_signature_verified:true`) ayrıdır; `.deb` SHA-256 değerleri imzalı `Packages.gz` index'iyle doğrulanır. Widevine için bağımsız upstream checksum olmadığı `sha256_verified:false` olarak kalır; ancak build'de kullanılan cache provenance'ı hash'e bağlı, repository imzası doğrulanmış Chrome girdisini gerektirir ve güncel olarak çözümlenen Chrome sürümü, paket özeti ve imzalayan anahtar parmak iziyle eşleşmelidir.
 
 ## Testler
 
 ```bash
 bash opera-builder-test.sh
-# → 80 geçti, 0 başarısız
+# → 83 geçti, 0 başarısız
 
 # GPG/GPGV gerektirir; geçici anahtarla imza, indeks ve APT paket çözümleme akışını sınar
 bash opera-builder-apt-test.sh

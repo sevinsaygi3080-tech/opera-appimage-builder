@@ -350,11 +350,16 @@ _widevine_cache_matches_chrome_package() {
     local metadata_file="$1"
     local chrome_version="$2"
     local chrome_sha256="$3"
-    jq -e --arg version "$chrome_version" --arg sha256 "$chrome_sha256" '
+    local chrome_key_fingerprint="${4^^}"
+
+    [[ "$chrome_key_fingerprint" =~ ^[[:xdigit:]]{40}$ ]] || return 1
+    jq -e --arg version "$chrome_version" --arg sha256 "$chrome_sha256" \
+        --arg key_fingerprint "$chrome_key_fingerprint" '
         .chrome_deb.repository_signature_verified == true
         and .chrome_deb.sha256_verified == true
         and .chrome_deb.version == $version
         and .chrome_deb.sha256 == $sha256
+        and (.chrome_deb.key_fingerprint | tostring | ascii_upcase) == $key_fingerprint
     ' "$metadata_file" >/dev/null
 }
 
@@ -364,6 +369,7 @@ _widevine_cache_is_reusable() {
     local max_age_seconds="$3"
     local chrome_version="$4"
     local chrome_sha256="$5"
+    local chrome_key_fingerprint="$6"
     local binary_sha256
 
     [ "$max_age_seconds" -gt 0 ] \
@@ -371,7 +377,8 @@ _widevine_cache_is_reusable() {
         || return 1
     binary_sha256=$(sha256sum -- "$binary_file" | awk '{print $1}') || return 1
     _widevine_cache_provenance "$metadata_file" "$binary_sha256" >/dev/null \
-        && _widevine_cache_matches_chrome_package "$metadata_file" "$chrome_version" "$chrome_sha256"
+        && _widevine_cache_matches_chrome_package "$metadata_file" "$chrome_version" \
+            "$chrome_sha256" "$chrome_key_fingerprint"
 }
 
 _widevine_cache_restore() {
@@ -381,6 +388,7 @@ _widevine_cache_restore() {
     local max_age_seconds="$4"
     local chrome_version="$5"
     local chrome_sha256="$6"
+    local chrome_key_fingerprint="$7"
     local binary_sha256 provenance tmp
 
     # Keep the build destination clear while the cache candidate is being
@@ -398,7 +406,7 @@ _widevine_cache_restore() {
         return 1
     }
     if ! _widevine_cache_is_reusable "$tmp" "$metadata_file" "$max_age_seconds" \
-        "$chrome_version" "$chrome_sha256"; then
+        "$chrome_version" "$chrome_sha256" "$chrome_key_fingerprint"; then
         rm -f -- "$tmp"
         return 1
     fi

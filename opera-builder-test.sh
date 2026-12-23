@@ -284,6 +284,7 @@ fi
 rm -f "$widevine_cache_tmp"
 
 _log "=== Widevine cache provenance binding ==="
+cache_chrome_key_fingerprint=EB4C1BFD4F042F6DDDCCEC917721F63BD38B4796
 cache_provenance_tmp=$(mktemp)
 cache_provenance_sha=$(printf 'cached Widevine bytes\n' | sha256sum | awk '{print $1}')
 jq -n --arg sha "$cache_provenance_sha" \
@@ -293,22 +294,28 @@ widevine_cache_binary=$(mktemp)
 printf 'cached Widevine bytes\n' > "$widevine_cache_binary"
 cache_provenance=$(_widevine_cache_provenance "$cache_provenance_tmp" "$cache_provenance_sha")
 _assert "cache provenance digest eşleşince okunuyor" "$cache_provenance" $'4.5.6.7\thttps://example.invalid/chrome.deb\thttps://example.invalid/InRelease\tEB4C1BFD4F042F6DDDCCEC917721F63BD38B4796\t125.0.0.0\t'"$(printf 'a%.0s' {1..64})"$'\ttrue'
-if _widevine_cache_matches_chrome_package "$cache_provenance_tmp" 125.0.0.0 "$(printf 'a%.0s' {1..64})"; then
+if _widevine_cache_matches_chrome_package "$cache_provenance_tmp" 125.0.0.0 "$(printf 'a%.0s' {1..64})" "$cache_chrome_key_fingerprint"; then
     _assert "Chrome package version and digest match Widevine cache" "match" "match"
 else
     _assert "Chrome package version and digest match Widevine cache" "mismatch" "match"
 fi
-if _widevine_cache_matches_chrome_package "$cache_provenance_tmp" 126.0.0.0 "$(printf 'a%.0s' {1..64})"; then
+if _widevine_cache_matches_chrome_package "$cache_provenance_tmp" 126.0.0.0 "$(printf 'a%.0s' {1..64})" "$cache_chrome_key_fingerprint"; then
     _assert "Chrome package update invalidates Widevine cache" "match" "mismatch"
 else
     _assert "Chrome package update invalidates Widevine cache" "mismatch" "mismatch"
 fi
-if _widevine_cache_matches_chrome_package "$cache_provenance_tmp" 125.0.0.0 "$(printf 'b%.0s' {1..64})"; then
+if _widevine_cache_matches_chrome_package "$cache_provenance_tmp" 125.0.0.0 "$(printf 'b%.0s' {1..64})" "$cache_chrome_key_fingerprint"; then
     _assert "Chrome package digest update invalidates Widevine cache" "match" "mismatch"
 else
     _assert "Chrome package digest update invalidates Widevine cache" "mismatch" "mismatch"
 fi
-if _widevine_cache_is_reusable "$widevine_cache_binary" "$cache_provenance_tmp" 3600 125.0.0.0 "$(printf 'a%.0s' {1..64})"; then
+if _widevine_cache_matches_chrome_package "$cache_provenance_tmp" 125.0.0.0 \
+    "$(printf 'a%.0s' {1..64})" "$(printf 'F%.0s' {1..40})"; then
+    _assert "Chrome signing-key rotation invalidates Widevine provenance" "match" "mismatch"
+else
+    _assert "Chrome signing-key rotation invalidates Widevine provenance" "mismatch" "mismatch"
+fi
+if _widevine_cache_is_reusable "$widevine_cache_binary" "$cache_provenance_tmp" 3600 125.0.0.0 "$(printf 'a%.0s' {1..64})" "$cache_chrome_key_fingerprint"; then
     _assert "fresh cache with current signed Chrome provenance is reusable" "reusable" "reusable"
 else
     _assert "fresh cache with current signed Chrome provenance is reusable" "rejected" "reusable"
@@ -328,7 +335,7 @@ _widevine_cache_is_reusable() {
     _widevine_cache_is_reusable_original "$@"
 }
 widevine_restore_provenance=$(_widevine_cache_restore "$widevine_cache_binary" "$widevine_restore_dest" \
-    "$cache_provenance_tmp" 3600 125.0.0.0 "$(printf 'a%.0s' {1..64})")
+    "$cache_provenance_tmp" 3600 125.0.0.0 "$(printf 'a%.0s' {1..64})" "$cache_chrome_key_fingerprint")
 _assert "cache validation runs before destination publication" \
     "$(cat "$widevine_restore_observation")" staged
 eval "$(declare -f _widevine_cache_is_reusable_original | sed '1s/_widevine_cache_is_reusable_original/_widevine_cache_is_reusable/')"
@@ -341,31 +348,42 @@ restore_temp_count=$(find "$(dirname "$widevine_restore_dest")" -maxdepth 1 \
 _assert "successful restore removes staged temporary file" "$restore_temp_count" 0
 rm -f -- "$widevine_restore_dest" "$widevine_restore_observation"
 if _widevine_cache_restore "$widevine_cache_binary" "$widevine_restore_dest" \
-    "$cache_provenance_tmp" 3600 126.0.0.0 "$(printf 'a%.0s' {1..64})" >/dev/null; then
+    "$cache_provenance_tmp" 3600 125.0.0.0 "$(printf 'a%.0s' {1..64})" \
+    "$(printf 'F%.0s' {1..40})" >/dev/null; then
+    _assert "restore rejects provenance from a different Chrome signing key" "restored" "rejected"
+else
+    _assert "restore rejects provenance from a different Chrome signing key" "rejected" "rejected"
+fi
+_assert "signer mismatch leaves no local Widevine copy" \
+    "$(test -e "$widevine_restore_dest" && echo present || echo absent)" absent
+if _widevine_cache_restore "$widevine_cache_binary" "$widevine_restore_dest" \
+    "$cache_provenance_tmp" 3600 126.0.0.0 "$(printf 'a%.0s' {1..64})" \
+    "$cache_chrome_key_fingerprint" >/dev/null; then
     _assert "restore helper refreshes after Chrome version changes" "reused" "rejected"
 else
     _assert "restore helper refreshes after Chrome version changes" "rejected" "rejected"
 fi
 _assert "rejected restore leaves no local Widevine copy" "$(test -e "$widevine_restore_dest" && echo present || echo absent)" absent
-if _widevine_cache_is_reusable "$widevine_cache_binary" "$cache_provenance_tmp" 3600 126.0.0.0 "$(printf 'a%.0s' {1..64})"; then
+if _widevine_cache_is_reusable "$widevine_cache_binary" "$cache_provenance_tmp" 3600 126.0.0.0 "$(printf 'a%.0s' {1..64})" "$cache_chrome_key_fingerprint"; then
     _assert "new Chrome version rejects the entire cached candidate" "reusable" "rejected"
 else
     _assert "new Chrome version rejects the entire cached candidate" "rejected" "rejected"
 fi
-if _widevine_cache_is_reusable "$widevine_cache_binary" "$cache_provenance_tmp" 3600 125.0.0.0 "$(printf 'b%.0s' {1..64})"; then
+if _widevine_cache_is_reusable "$widevine_cache_binary" "$cache_provenance_tmp" 3600 125.0.0.0 "$(printf 'b%.0s' {1..64})" "$cache_chrome_key_fingerprint"; then
     _assert "new Chrome digest rejects the entire cached candidate" "reusable" "rejected"
 else
     _assert "new Chrome digest rejects the entire cached candidate" "rejected" "rejected"
 fi
 widevine_cache_tampered=$(mktemp)
 printf 'tampered Widevine bytes\n' > "$widevine_cache_tampered"
-if _widevine_cache_is_reusable "$widevine_cache_tampered" "$cache_provenance_tmp" 3600 125.0.0.0 "$(printf 'a%.0s' {1..64})"; then
+if _widevine_cache_is_reusable "$widevine_cache_tampered" "$cache_provenance_tmp" 3600 125.0.0.0 "$(printf 'a%.0s' {1..64})" "$cache_chrome_key_fingerprint"; then
     _assert "binary/provenance mismatch rejects cached candidate" "reusable" "rejected"
 else
     _assert "binary/provenance mismatch rejects cached candidate" "rejected" "rejected"
 fi
 if _widevine_cache_restore "$widevine_cache_tampered" "$widevine_restore_dest" \
-    "$cache_provenance_tmp" 3600 125.0.0.0 "$(printf 'a%.0s' {1..64})" >/dev/null; then
+    "$cache_provenance_tmp" 3600 125.0.0.0 "$(printf 'a%.0s' {1..64})" \
+    "$cache_chrome_key_fingerprint" >/dev/null; then
     _assert "restore helper rejects tampered cached bytes" "restored" "rejected"
 else
     _assert "restore helper rejects tampered cached bytes" "rejected" "rejected"
@@ -382,27 +400,29 @@ if _widevine_cache_provenance "$cache_provenance_tmp.unverified" "$cache_provena
 else
     _assert "imzasız Chrome provenance cache'te kabul edilmiyor" "rejected" "rejected"
 fi
-if _widevine_cache_is_reusable "$widevine_cache_binary" "$cache_provenance_tmp.unverified" 3600 125.0.0.0 "$(printf 'a%.0s' {1..64})"; then
+if _widevine_cache_is_reusable "$widevine_cache_binary" "$cache_provenance_tmp.unverified" 3600 125.0.0.0 "$(printf 'a%.0s' {1..64})" "$cache_chrome_key_fingerprint"; then
     _assert "unverified provenance rejects the entire cached candidate" "reusable" "rejected"
 else
     _assert "unverified provenance rejects the entire cached candidate" "rejected" "rejected"
 fi
 if _widevine_cache_restore "$widevine_cache_binary" "$widevine_restore_dest" \
-    "$cache_provenance_tmp.unverified" 3600 125.0.0.0 "$(printf 'a%.0s' {1..64})" >/dev/null; then
+    "$cache_provenance_tmp.unverified" 3600 125.0.0.0 "$(printf 'a%.0s' {1..64})" \
+    "$cache_chrome_key_fingerprint" >/dev/null; then
     _assert "restore helper rejects unverified provenance" "restored" "rejected"
 else
     _assert "restore helper rejects unverified provenance" "rejected" "rejected"
 fi
 _assert "unverified restore leaves no local Widevine copy" "$(test -e "$widevine_restore_dest" && echo present || echo absent)" absent
 touch -d "@$(( $(date +%s) - 7200 ))" "$widevine_cache_binary"
-if _widevine_cache_is_reusable "$widevine_cache_binary" "$cache_provenance_tmp" 60 125.0.0.0 "$(printf 'a%.0s' {1..64})"; then
+if _widevine_cache_is_reusable "$widevine_cache_binary" "$cache_provenance_tmp" 60 125.0.0.0 "$(printf 'a%.0s' {1..64})" "$cache_chrome_key_fingerprint"; then
     _assert "expired cache rejects otherwise matching signed provenance" "reusable" "rejected"
 else
     _assert "expired cache rejects otherwise matching signed provenance" "rejected" "rejected"
 fi
 printf 'pre-existing unverified destination\n' > "$widevine_restore_dest"
 if _widevine_cache_restore "$widevine_cache_binary" "$widevine_restore_dest" \
-    "$cache_provenance_tmp" 60 125.0.0.0 "$(printf 'a%.0s' {1..64})" >/dev/null; then
+    "$cache_provenance_tmp" 60 125.0.0.0 "$(printf 'a%.0s' {1..64})" \
+    "$cache_chrome_key_fingerprint" >/dev/null; then
     _assert "restore helper rejects expired cached bytes" "restored" "rejected"
 else
     _assert "restore helper rejects expired cached bytes" "rejected" "rejected"
