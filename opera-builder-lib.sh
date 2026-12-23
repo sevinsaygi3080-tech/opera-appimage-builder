@@ -363,6 +363,22 @@ _widevine_cache_matches_chrome_package() {
     ' "$metadata_file" >/dev/null
 }
 
+_widevine_cache_validate_candidate() {
+    local binary_file="$1"
+    local metadata_file="$2"
+    local chrome_version="$3"
+    local chrome_sha256="$4"
+    local chrome_key_fingerprint="$5"
+    local binary_sha256 provenance
+
+    [ -s "$binary_file" ] || return 1
+    binary_sha256=$(sha256sum -- "$binary_file" | awk '{print $1}') || return 1
+    provenance=$(_widevine_cache_provenance "$metadata_file" "$binary_sha256") || return 1
+    _widevine_cache_matches_chrome_package "$metadata_file" "$chrome_version" \
+        "$chrome_sha256" "$chrome_key_fingerprint" || return 1
+    printf '%s\n' "$provenance"
+}
+
 _widevine_cache_is_reusable() {
     local binary_file="$1"
     local metadata_file="$2"
@@ -370,15 +386,12 @@ _widevine_cache_is_reusable() {
     local chrome_version="$4"
     local chrome_sha256="$5"
     local chrome_key_fingerprint="$6"
-    local binary_sha256
 
     [ "$max_age_seconds" -gt 0 ] \
         && _cache_is_fresh "$binary_file" "$max_age_seconds" \
         || return 1
-    binary_sha256=$(sha256sum -- "$binary_file" | awk '{print $1}') || return 1
-    _widevine_cache_provenance "$metadata_file" "$binary_sha256" >/dev/null \
-        && _widevine_cache_matches_chrome_package "$metadata_file" "$chrome_version" \
-            "$chrome_sha256" "$chrome_key_fingerprint"
+    _widevine_cache_validate_candidate "$binary_file" "$metadata_file" \
+        "$chrome_version" "$chrome_sha256" "$chrome_key_fingerprint" >/dev/null
 }
 
 _widevine_cache_restore() {
@@ -389,28 +402,22 @@ _widevine_cache_restore() {
     local chrome_version="$5"
     local chrome_sha256="$6"
     local chrome_key_fingerprint="$7"
-    local binary_sha256 provenance tmp
+    local provenance tmp
 
     # Keep the build destination clear while the cache candidate is being
     # checked. Publish only by a same-directory rename after every check passes.
     rm -f -- "$destination" || return 1
-    _cache_is_fresh "$cache_file" "$max_age_seconds" || return 1
+    [ "$max_age_seconds" -gt 0 ] \
+        && _cache_is_fresh "$cache_file" "$max_age_seconds" \
+        || return 1
     tmp=$(mktemp "${destination}.tmp.XXXXXX") || return 1
     if ! cp -- "$cache_file" "$tmp" \
         || ! chmod --reference="$cache_file" -- "$tmp"; then
         rm -f -- "$tmp"
         return 1
     fi
-    binary_sha256=$(sha256sum -- "$tmp" | awk '{print $1}') || {
-        rm -f -- "$tmp"
-        return 1
-    }
-    if ! _widevine_cache_is_reusable "$tmp" "$metadata_file" "$max_age_seconds" \
-        "$chrome_version" "$chrome_sha256" "$chrome_key_fingerprint"; then
-        rm -f -- "$tmp"
-        return 1
-    fi
-    provenance=$(_widevine_cache_provenance "$metadata_file" "$binary_sha256") || {
+    provenance=$(_widevine_cache_validate_candidate "$tmp" "$metadata_file" \
+        "$chrome_version" "$chrome_sha256" "$chrome_key_fingerprint") || {
         rm -f -- "$tmp"
         return 1
     }

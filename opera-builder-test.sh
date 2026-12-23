@@ -322,31 +322,37 @@ else
 fi
 widevine_restore_dest=$(mktemp)
 rm -f -- "$widevine_restore_dest"
-widevine_restore_observation=$(mktemp)
-# Instrument validation to assert that candidate bytes are staged beside, but
-# never exposed at, the build destination before provenance checks finish.
-eval "$(declare -f _widevine_cache_is_reusable | sed '1s/_widevine_cache_is_reusable/_widevine_cache_is_reusable_original/')"
-_widevine_cache_is_reusable() {
-    if [ "$1" = "$widevine_restore_dest" ] || [ -e "$widevine_restore_dest" ]; then
-        printf 'destination-visible\n' > "$widevine_restore_observation"
-        return 1
-    fi
-    printf 'staged\n' > "$widevine_restore_observation"
-    _widevine_cache_is_reusable_original "$@"
-}
 widevine_restore_provenance=$(_widevine_cache_restore "$widevine_cache_binary" "$widevine_restore_dest" \
     "$cache_provenance_tmp" 3600 125.0.0.0 "$(printf 'a%.0s' {1..64})" "$cache_chrome_key_fingerprint")
-_assert "cache validation runs before destination publication" \
-    "$(cat "$widevine_restore_observation")" staged
-eval "$(declare -f _widevine_cache_is_reusable_original | sed '1s/_widevine_cache_is_reusable_original/_widevine_cache_is_reusable/')"
-unset -f _widevine_cache_is_reusable_original
 _assert "restore helper copies only a current signed cache entry" \
     "$(sha256sum "$widevine_restore_dest" | awk '{print $1}')" "$cache_provenance_sha"
 _assert "restore helper returns validated provenance" "$widevine_restore_provenance" "$cache_provenance"
 restore_temp_count=$(find "$(dirname "$widevine_restore_dest")" -maxdepth 1 \
     -name "$(basename "$widevine_restore_dest").tmp.*" -print | wc -l | tr -d ' ')
 _assert "successful restore removes staged temporary file" "$restore_temp_count" 0
-rm -f -- "$widevine_restore_dest" "$widevine_restore_observation"
+
+# Stub only the validator to prove the destination stays absent until all
+# candidate validation has completed; the real validator is exercised above.
+widevine_stage_dest=$(mktemp)
+rm -f -- "$widevine_stage_dest"
+widevine_restore_observation=$(mktemp)
+widevine_staging_provenance=$(
+    _widevine_cache_validate_candidate() {
+        if [ "$1" = "$widevine_stage_dest" ] || [ -e "$widevine_stage_dest" ]; then
+            printf 'destination-visible\n' > "$widevine_restore_observation"
+            return 1
+        fi
+        printf 'staged\n' > "$widevine_restore_observation"
+        printf '%s\n' "$cache_provenance"
+    }
+    _widevine_cache_restore "$widevine_cache_binary" "$widevine_stage_dest" \
+        "$cache_provenance_tmp" 3600 125.0.0.0 "$(printf 'a%.0s' {1..64})" "$cache_chrome_key_fingerprint"
+)
+_assert "cache validation runs before destination publication" \
+    "$(cat "$widevine_restore_observation")" staged
+_assert "staged restore publishes candidate after validation" \
+    "$(sha256sum "$widevine_stage_dest" | awk '{print $1}')" "$cache_provenance_sha"
+rm -f -- "$widevine_restore_dest" "$widevine_stage_dest" "$widevine_restore_observation"
 if _widevine_cache_restore "$widevine_cache_binary" "$widevine_restore_dest" \
     "$cache_provenance_tmp" 3600 125.0.0.0 "$(printf 'a%.0s' {1..64})" \
     "$(printf 'F%.0s' {1..40})" >/dev/null; then
