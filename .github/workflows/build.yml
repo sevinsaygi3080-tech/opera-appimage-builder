@@ -429,3 +429,30 @@ jobs:
               ./SHA256SUMS \
               ./versions.json
           fi
+
+      - name: Verify published release asset digests
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          if [ "$ARCH" = aarch64 ]; then
+            TAG=continuous-aarch64
+          else
+            TAG=continuous
+          fi
+          release_json=$(mktemp)
+          trap 'rm -f -- "$release_json"' EXIT
+          for attempt in {1..5}; do
+            if gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" > "$release_json"; then
+              if python3 opera-builder-verify-release-assets.py "$TAG" < "$release_json"; then
+                exit 0
+              fi
+            fi
+            if [ "$attempt" -lt 5 ]; then
+              echo "::warning::GitHub release asset digests are not yet consistent (attempt $attempt/5); retrying."
+              sleep 5
+            fi
+          done
+          echo "::error title=Published release asset verification failed::Uploaded release assets do not match the current build files." >&2
+          exit 1

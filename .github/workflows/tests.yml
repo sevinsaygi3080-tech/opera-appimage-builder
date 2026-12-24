@@ -32,9 +32,11 @@ jobs:
           bash -n opera-builder-codec-test.sh
           bash -n opera-builder-codec-test-checks.sh
           bash -n opera-builder-artifact-test.sh
+          bash -n opera-builder-release-asset-test.sh
           bash -n opera-builder-workflow-test.sh
           bash -n .github/scripts/release-version.sh
-          PYTHONPYCACHEPREFIX=/tmp/opera-builder-pycache python3 -m py_compile opera-builder-verify-artifacts.py
+          PYTHONPYCACHEPREFIX=/tmp/opera-builder-pycache python3 -m py_compile \
+            opera-builder-verify-artifacts.py opera-builder-verify-release-assets.py
 
       - name: Offline helper tests
         run: bash opera-builder-test.sh
@@ -55,3 +57,6 @@ jobs:
 
       - name: Workflow version parsing tests
         run: bash opera-builder-workflow-test.sh
+
+      - name: Published release asset verification tests
+        run: bash opera-builder-release-asset-test.sh

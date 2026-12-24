@@ -148,4 +148,8 @@ grep -Fq "github.ref == format('refs/heads/{0}', github.event.repository.default
     || { printf '[FAIL] release job is not independently restricted to the default branch\n' >&2; exit 1; }
 grep -Fq 'name: appimage-release' "$workflow_file" \
     || { printf '[FAIL] release job does not use the protected publishing environment\n' >&2; exit 1; }
+grep -Fq 'python3 opera-builder-verify-release-assets.py "$TAG"' "$workflow_file" \
+    || { printf '[FAIL] uploaded release assets are not checked against GitHub asset digests\n' >&2; exit 1; }
+grep -Fq 'repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}' "$workflow_file" \
+    || { printf '[FAIL] release asset verification does not query the published GitHub release\n' >&2; exit 1; }
 printf '[PASS] manual publishing is guarded to the repository default branch and protected environment\n'
