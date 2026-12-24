@@ -62,6 +62,18 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Yayın için varsayılan dalı doğrula
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          expected_ref="refs/heads/${DEFAULT_BRANCH}"
+          if [ "$GITHUB_REF" != "$expected_ref" ]; then
+            echo "::error title=Publishing restricted to default branch::publish=true yalnızca '$expected_ref' dalında kullanılabilir; geçerli ref: '$GITHUB_REF'. Diğer dallarda publish=false kullanın." >&2
+            exit 1
+          fi
+
       - name: Opera ve Chrome sürümlerini mimariye göre al
         id: ver
         env:
@@ -314,7 +326,7 @@ jobs:
     needs: check-version
     if: >-
       (github.event_name == 'schedule' && needs.check-version.outputs.should_build == 'true') ||
-      (github.event_name == 'workflow_dispatch' && inputs.publish)
+      (github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
     strategy:
       fail-fast: false
       matrix:
@@ -323,6 +335,8 @@ jobs:
       group: opera-appimage-release-${{ matrix.arch }}
       cancel-in-progress: false
     runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    environment:
+      name: appimage-release
     permissions:
       contents: write
     steps:

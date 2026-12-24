@@ -135,3 +135,17 @@ assert_equal 'missing channel is ignored when other channels are unchanged' \
     "$(release_inputs_changed 123.4.5.6 '' 125.6.7.8 "$ffmpeg_old" 123.4.5.6 124.5.6.7 125.6.7.8 "$ffmpeg_old")" false
 assert_equal 'no available channels never schedules an empty build' \
     "$(release_inputs_changed '' '' '' "$ffmpeg_new" '' '' '' "$ffmpeg_old")" false
+
+# Publishing from a dispatch branch other than the repository default must fail
+# before release inputs are resolved, and the release job repeats the branch gate.
+grep -Fq "if: github.event_name == 'workflow_dispatch' && inputs.publish" "$workflow_file" \
+    || { printf '[FAIL] publish branch guard is not limited to manual publish runs\n' >&2; exit 1; }
+grep -Fq 'expected_ref="refs/heads/${DEFAULT_BRANCH}"' "$workflow_file" \
+    || { printf '[FAIL] publish branch guard does not derive the default branch ref\n' >&2; exit 1; }
+grep -Fq '[ "$GITHUB_REF" != "$expected_ref" ]' "$workflow_file" \
+    || { printf '[FAIL] publish branch guard does not reject non-default refs\n' >&2; exit 1; }
+grep -Fq "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)" "$workflow_file" \
+    || { printf '[FAIL] release job is not independently restricted to the default branch\n' >&2; exit 1; }
+grep -Fq 'name: appimage-release' "$workflow_file" \
+    || { printf '[FAIL] release job does not use the protected publishing environment\n' >&2; exit 1; }
+printf '[PASS] manual publishing is guarded to the repository default branch and protected environment\n'

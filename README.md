@@ -67,7 +67,7 @@ Manuel tetiklemek için:
 ```
 GitHub → Actions → Build Opera AppImages → Run workflow
 ```
-`publish=false` seçilirse gerçek build, checksum, artifact doğrulayıcı, başlatma smoke testi ve H.264/AAC oynatım testi çalışır; release güncellenmez. Bu modda artifact yüklemesi varsayılan olarak kapalıdır; `upload_artifact=true` ile bir gün saklanan workflow artifact'ı ayrıca istenebilir. `publish=true` seçilirse build job'ı yayın runner'ında doğrudan çalışır, Actions artifact yüklemesi yapılmaz.
+`publish=false` seçilirse gerçek build, checksum, artifact doğrulayıcı, başlatma smoke testi ve H.264/AAC oynatım testi çalışır; release güncellenmez. Bu modda artifact yüklemesi varsayılan olarak kapalıdır; `upload_artifact=true` ile bir gün saklanan workflow artifact'ı ayrıca istenebilir. `publish=true` seçilirse build job'ı yayın runner'ında doğrudan çalışır, Actions artifact yüklemesi yapılmaz. İş akışı manuel yayını varsayılan dal dışında reddeder ve release job'ı için `appimage-release` deployment environment'ını kullanır. GitHub tarafında da koruma için **Settings → Environments → appimage-release → Deployment branches and tags** altında yalnızca varsayılan dala izin verin; environment yoksa aynı adla oluşturun. Test build'leri için `publish=false` kullanın. Zamanlanmış yayınlar GitHub Actions'ın varsayılan dal kuralını izler.
 
 ## Ortam Değişkenleri
 
